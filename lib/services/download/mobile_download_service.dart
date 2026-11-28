@@ -28,16 +28,26 @@ class MobileDownloadService extends DownloadService {
   final Repository repository;
   final DownloadManager downloadManager;
   final PodcastService podcastService;
+  final Future<void> Function(Episode episode)? onAutoDownloadComplete;
+  late final StreamSubscription<DownloadProgress> _downloadSubscription;
 
-  MobileDownloadService({required this.repository, required this.downloadManager, required this.podcastService}) {
-    downloadManager.downloadProgress.pipe(downloadProgress);
-    downloadProgress.listen((progress) {
+  MobileDownloadService({
+    required this.repository,
+    required this.downloadManager,
+    required this.podcastService,
+    this.onAutoDownloadComplete,
+  }) {
+    _downloadSubscription = downloadManager.downloadProgress.listen((progress) {
+      if (!downloadProgress.isClosed) {
+        downloadProgress.add(progress);
+      }
       _updateDownloadProgress(progress);
     });
   }
 
   @override
   void dispose() {
+    _downloadSubscription.cancel();
     downloadManager.dispose();
   }
 
@@ -154,7 +164,14 @@ class MobileDownloadService extends DownloadService {
         episode.downloadPercentage = progress.percentage;
         episode.downloadState = progress.status;
 
+        var shouldAutoQueue = false;
+
         if (progress.status == DownloadState.downloaded && progress.percentage == 100) {
+          if (episode.queueAfterDownload) {
+            shouldAutoQueue = !episode.played;
+            episode.queueAfterDownload = false;
+          }
+
           final filename = await resolvePath(episode);
 
           try {
@@ -186,9 +203,19 @@ class MobileDownloadService extends DownloadService {
           } catch (e, s) {
             log.warning('Error processing file $filename', e, s);
           }
+        } else if (progress.status == DownloadState.failed || progress.status == DownloadState.cancelled) {
+          episode.queueAfterDownload = false;
         }
 
         await repository.saveEpisode(episode);
+
+        if (shouldAutoQueue && onAutoDownloadComplete != null) {
+          try {
+            await onAutoDownloadComplete!(episode);
+          } catch (e, s) {
+            log.warning('Error queueing auto-downloaded episode ${episode.guid}', e, s);
+          }
+        }
       }
     }
   }

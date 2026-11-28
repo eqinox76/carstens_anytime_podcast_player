@@ -99,21 +99,22 @@ class AnytimePodcastApp extends StatefulWidget {
 
     assert(podcastService != null);
 
+    audioPlayerService = DefaultAudioPlayerService(
+      repository: repository,
+      settingsService: mobileSettingsService,
+      podcastService: podcastService!,
+    );
+
     downloadService = MobileDownloadService(
       repository: repository,
       downloadManager: MobileDownloaderManager(),
       podcastService: podcastService!,
+      onAutoDownloadComplete: audioPlayerService.addUpNextEpisode,
     );
 
     podcastService!.autoDownloadService = AutoDownloadService(
       repository: repository,
       downloadService: downloadService,
-    );
-
-    audioPlayerService = DefaultAudioPlayerService(
-      repository: repository,
-      settingsService: mobileSettingsService,
-      podcastService: podcastService!,
     );
 
     settingsBloc = SettingsBloc(

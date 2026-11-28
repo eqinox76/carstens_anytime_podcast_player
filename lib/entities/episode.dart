@@ -97,6 +97,9 @@ class Episode {
   /// True if this episode is 'marked as played'.
   bool played;
 
+  /// True if this episode should be added to the playback queue once its download completes.
+  bool queueAfterDownload;
+
   /// URL pointing to a JSON file containing chapter information if available.
   String? chaptersUrl;
 
@@ -169,6 +172,7 @@ class Episode {
     this.position = 0,
     this.downloadPercentage = 0,
     this.played = false,
+    this.queueAfterDownload = false,
     this.newEpisode = false,
     this.highlight = false,
     String? chaptersUrl,
@@ -208,6 +212,7 @@ class Episode {
       'position': position.toString(),
       'downloadPercentage': downloadPercentage.toString(),
       'played': played ? 'true' : 'false',
+      'queueAfterDownload': queueAfterDownload,
       'ne': newEpisode ? 1 : 0,
       'chaptersUrl': chaptersUrl,
       'chapters': (chapters).map((chapter) => chapter.toMap()).toList(growable: false),
@@ -277,6 +282,7 @@ class Episode {
       position: int.parse(episode['position'] as String? ?? '0'),
       downloadPercentage: int.parse(episode['downloadPercentage'] as String? ?? '0'),
       played: episode['played'] == 'true' ? true : false,
+      queueAfterDownload: (episode['queueAfterDownload'] as bool?) ?? false,
       newEpisode: (episode['ne'] ?? 0) == 1 ? true : false,
       chaptersUrl: episode['chaptersUrl'] as String?,
       chapters: chapters,
@@ -339,6 +345,7 @@ class Episode {
             position == other.position &&
             downloadPercentage == other.downloadPercentage &&
             played == other.played &&
+            queueAfterDownload == other.queueAfterDownload &&
             chaptersUrl == other.chaptersUrl &&
             transcriptId == other.transcriptId &&
             listEquals(persons, other.persons) &&
@@ -371,6 +378,7 @@ class Episode {
       position.hashCode ^
       downloadPercentage.hashCode ^
       played.hashCode ^
+      queueAfterDownload.hashCode ^
       chaptersUrl.hashCode ^
       chapters.hashCode ^
       transcriptId.hashCode ^

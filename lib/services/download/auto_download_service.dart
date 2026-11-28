@@ -101,11 +101,15 @@ class AutoDownloadService {
         }
 
         try {
+          episode.queueAfterDownload = true;
           final ok = await downloadService.downloadEpisode(episode);
           if (ok) {
             enqueued++;
+          } else {
+            episode.queueAfterDownload = false;
           }
         } catch (e, s) {
+          episode.queueAfterDownload = false;
           _log.warning('Failed to enqueue auto-download for episode ${episode.guid}', e, s);
         }
       }

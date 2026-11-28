@@ -634,6 +634,7 @@ class MobilePodcastService extends PodcastService {
     episode.downloadPercentage = 0;
     episode.position = 0;
     episode.downloadState = DownloadState.none;
+    episode.queueAfterDownload = false;
 
     if (episode.transcriptId != null && episode.transcriptId! > 0) {
       await repository.deleteTranscriptById(episode.transcriptId!);

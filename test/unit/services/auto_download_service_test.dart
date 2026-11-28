@@ -2,24 +2,36 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+import 'dart:async';
+
 import 'package:anytime/entities/downloadable.dart';
 import 'package:anytime/entities/episode.dart';
 import 'package:anytime/entities/podcast.dart';
 import 'package:anytime/repository/repository.dart';
 import 'package:anytime/services/download/auto_download_service.dart';
+import 'package:anytime/services/download/download_manager.dart';
 import 'package:anytime/services/download/download_service.dart';
+import 'package:anytime/services/download/mobile_download_service.dart';
+import 'package:anytime/services/podcast/podcast_service.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+
+import '../mocks/mock_path_provider.dart';
 
 class _FakeRepository implements Repository {
   final List<Podcast> _subscriptions;
   final Map<String, List<Episode>> _episodesByPodcast;
+  final Map<String, Episode> _episodesByTaskId;
   final List<Episode> deletedEpisodes = <Episode>[];
+  final List<Episode> savedEpisodes = <Episode>[];
 
   _FakeRepository({
     List<Podcast>? subscriptions,
     Map<String, List<Episode>>? episodesByPodcast,
+    Map<String, Episode>? episodesByTaskId,
   })  : _subscriptions = subscriptions ?? <Podcast>[],
-        _episodesByPodcast = episodesByPodcast ?? <String, List<Episode>>{};
+        _episodesByPodcast = episodesByPodcast ?? <String, List<Episode>>{},
+        _episodesByTaskId = episodesByTaskId ?? <String, Episode>{};
 
   @override
   Future<List<Podcast>> subscriptions() async => _subscriptions;
@@ -31,6 +43,18 @@ class _FakeRepository implements Repository {
     PodcastEpisodeSort sort = PodcastEpisodeSort.none,
   }) async {
     return List<Episode>.from(_episodesByPodcast[pguid] ?? const <Episode>[]);
+  }
+
+  @override
+  Future<Episode?> findEpisodeByTaskId(String taskId) async => _episodesByTaskId[taskId];
+
+  @override
+  Future<Episode> saveEpisode(Episode episode, [bool updateIfSame = false]) async {
+    savedEpisodes.add(episode);
+    if (episode.downloadTaskId != null) {
+      _episodesByTaskId[episode.downloadTaskId!] = episode;
+    }
+    return episode;
   }
 
   @override
@@ -50,13 +74,20 @@ class _FakeRepository implements Repository {
 class _FakeDownloadService implements DownloadService {
   final List<Episode> downloaded = <Episode>[];
   final Set<String> failingGuids;
+  final Set<String> rejectedGuids;
 
-  _FakeDownloadService({this.failingGuids = const <String>{}});
+  _FakeDownloadService({
+    this.failingGuids = const <String>{},
+    this.rejectedGuids = const <String>{},
+  });
 
   @override
   Future<bool> downloadEpisode(Episode episode) async {
     if (failingGuids.contains(episode.guid)) {
       throw Exception('download failed');
+    }
+    if (rejectedGuids.contains(episode.guid)) {
+      return false;
     }
     downloaded.add(episode);
     return true;
@@ -67,6 +98,26 @@ class _FakeDownloadService implements DownloadService {
 
   @override
   void dispose() {}
+}
+
+class _FakeDownloadManager implements DownloadManager {
+  final StreamController<DownloadProgress> controller = StreamController<DownloadProgress>.broadcast();
+
+  @override
+  Stream<DownloadProgress> get downloadProgress => controller.stream;
+
+  @override
+  Future<String?> enqueueTask(String url, String downloadPath, String fileName) async => 'task-1';
+
+  @override
+  void dispose() {
+    controller.close();
+  }
+}
+
+class _FakePodcastService implements PodcastService {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 Podcast _makePodcast(String guid, {int autoDownloadCount = Podcast.defaultAutoDownloadCount}) {
@@ -342,6 +393,176 @@ void main() {
 
       expect(count, 1);
       expect(downloads.downloaded.map((e) => e.guid).toList(), ['e3_ok']);
+    });
+
+    test('sets queueAfterDownload on enqueued episodes and resets on rejection or error', () async {
+      final epOk = _makeEpisode('e1_ok', 'p1', publicationDate: DateTime(2024, 1, 1));
+      final epRejected = _makeEpisode('e2_rejected', 'p1', publicationDate: DateTime(2024, 1, 2));
+      final epFails = _makeEpisode('e3_fails', 'p1', publicationDate: DateTime(2024, 1, 3));
+
+      final repo = _FakeRepository(
+        subscriptions: [_makePodcast('p1', autoDownloadCount: 3)],
+        episodesByPodcast: {
+          'p1': [epOk, epRejected, epFails],
+        },
+      );
+      final downloads = _FakeDownloadService(
+        failingGuids: {'e3_fails'},
+        rejectedGuids: {'e2_rejected'},
+      );
+      final service = AutoDownloadService(
+        repository: repo,
+        downloadService: downloads,
+        isOnWifi: () async => true,
+        isPowerSaveMode: () async => false,
+      );
+
+      final count = await service.run();
+
+      expect(count, 1);
+      expect(epOk.queueAfterDownload, true);
+      expect(epRejected.queueAfterDownload, false);
+      expect(epFails.queueAfterDownload, false);
+    });
+  });
+
+  group('MobileDownloadService auto-queue on download completion', () {
+    setUp(() {
+      PathProviderPlatform.instance = MockPathProvder();
+    });
+
+    test('queues auto-downloaded episode once download completes and clears flag', () async {
+      final ep = _makeEpisode(
+        'e1',
+        'p1',
+        downloadState: DownloadState.downloading,
+      )
+        ..downloadTaskId = 'task-1'
+        ..filepath = 'Podcast_p1'
+        ..filename = 'ep1.mp3'
+        ..queueAfterDownload = true;
+
+      final repo = _FakeRepository(episodesByTaskId: {'task-1': ep});
+      final manager = _FakeDownloadManager();
+      final queued = <Episode>[];
+      final completer = Completer<void>();
+
+      final downloadService = MobileDownloadService(
+        repository: repo,
+        downloadManager: manager,
+        podcastService: _FakePodcastService(),
+        onAutoDownloadComplete: (episode) async {
+          queued.add(episode);
+          completer.complete();
+        },
+      );
+
+      manager.controller.add(DownloadProgress('task-1', 50, DownloadState.downloading));
+      await Future<void>.delayed(Duration.zero);
+      expect(queued, isEmpty);
+      expect(ep.queueAfterDownload, true);
+
+      manager.controller.add(DownloadProgress('task-1', 100, DownloadState.downloaded));
+      await completer.future.timeout(const Duration(seconds: 2));
+
+      expect(queued.map((e) => e.guid).toList(), ['e1']);
+      expect(ep.downloadState, DownloadState.downloaded);
+      expect(ep.queueAfterDownload, false);
+
+      downloadService.dispose();
+    });
+
+    test('does not queue manually downloaded episodes', () async {
+      final ep = _makeEpisode(
+        'e_manual',
+        'p1',
+        downloadState: DownloadState.downloading,
+      )
+        ..downloadTaskId = 'task-manual'
+        ..filepath = 'Podcast_p1'
+        ..filename = 'manual.mp3'
+        ..queueAfterDownload = false;
+
+      final repo = _FakeRepository(episodesByTaskId: {'task-manual': ep});
+      final manager = _FakeDownloadManager();
+      final queued = <Episode>[];
+
+      final downloadService = MobileDownloadService(
+        repository: repo,
+        downloadManager: manager,
+        podcastService: _FakePodcastService(),
+        onAutoDownloadComplete: (episode) async {
+          queued.add(episode);
+        },
+      );
+
+      manager.controller.add(DownloadProgress('task-manual', 100, DownloadState.downloaded));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(queued, isEmpty);
+      expect(ep.downloadState, DownloadState.downloaded);
+
+      downloadService.dispose();
+    });
+
+    test('does not queue played episodes and clears flag on failure or cancellation', () async {
+      final epPlayed = _makeEpisode(
+        'e_played',
+        'p1',
+        played: true,
+        downloadState: DownloadState.downloading,
+      )
+        ..downloadTaskId = 'task-played'
+        ..filepath = 'Podcast_p1'
+        ..filename = 'played.mp3'
+        ..queueAfterDownload = true;
+
+      final epFailed = _makeEpisode(
+        'e_failed',
+        'p1',
+        downloadState: DownloadState.downloading,
+      )
+        ..downloadTaskId = 'task-failed'
+        ..queueAfterDownload = true;
+
+      final epCancelled = _makeEpisode(
+        'e_cancelled',
+        'p1',
+        downloadState: DownloadState.downloading,
+      )
+        ..downloadTaskId = 'task-cancelled'
+        ..queueAfterDownload = true;
+
+      final repo = _FakeRepository(
+        episodesByTaskId: {
+          'task-played': epPlayed,
+          'task-failed': epFailed,
+          'task-cancelled': epCancelled,
+        },
+      );
+      final manager = _FakeDownloadManager();
+      final queued = <Episode>[];
+
+      final downloadService = MobileDownloadService(
+        repository: repo,
+        downloadManager: manager,
+        podcastService: _FakePodcastService(),
+        onAutoDownloadComplete: (episode) async {
+          queued.add(episode);
+        },
+      );
+
+      manager.controller.add(DownloadProgress('task-played', 100, DownloadState.downloaded));
+      manager.controller.add(DownloadProgress('task-failed', 0, DownloadState.failed));
+      manager.controller.add(DownloadProgress('task-cancelled', 0, DownloadState.cancelled));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(queued, isEmpty);
+      expect(epPlayed.queueAfterDownload, false);
+      expect(epFailed.queueAfterDownload, false);
+      expect(epCancelled.queueAfterDownload, false);
+
+      downloadService.dispose();
     });
   });
 }

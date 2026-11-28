@@ -1772,4 +1772,42 @@ void main() {
       expect(loaded.autoDownloadCount, 5);
     });
   });
+
+  group('Episode queueAfterDownload persistence', () {
+    test('Episode.queueAfterDownload defaults to false and persists true/false', () async {
+      final episode = Episode(
+        guid: 'EP_QUEUE_1',
+        title: 'Episode 1',
+        pguid: podcast1.guid,
+        podcast: podcast1.title,
+      );
+      expect(episode.queueAfterDownload, false);
+
+      episode.queueAfterDownload = true;
+      await persistenceService!.saveEpisode(episode);
+
+      final loaded = (await persistenceService!.findEpisodeByGuid('EP_QUEUE_1'))!;
+      expect(loaded.queueAfterDownload, true);
+
+      loaded.queueAfterDownload = false;
+      await persistenceService!.saveEpisode(loaded);
+
+      final reloaded = (await persistenceService!.findEpisodeByGuid('EP_QUEUE_1'))!;
+      expect(reloaded.queueAfterDownload, false);
+    });
+
+    test('Episode.fromMap falls back to false when queueAfterDownload is absent', () {
+      final episode = Episode(
+        guid: 'EP_QUEUE_2',
+        title: 'Episode 2',
+        pguid: podcast1.guid,
+        podcast: podcast1.title,
+        lastUpdated: DateTime.now(),
+      );
+      final map = episode.toMap()..remove('queueAfterDownload');
+      final loaded = Episode.fromMap(1, map);
+
+      expect(loaded.queueAfterDownload, false);
+    });
+  });
 }

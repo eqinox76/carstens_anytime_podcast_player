@@ -19,7 +19,13 @@ For each subscribed podcast with `autoDownloadCount > 0`:
 3. Take the first `X` episodes.
 4. For each of those `X` episodes:
    - Skip if already downloaded (`DownloadState.downloaded`), currently downloading (`DownloadState.downloading`), or queued (`DownloadState.queued`).
-   - Otherwise, enqueue for download via `DownloadService.downloadEpisode`.
+   - Otherwise, mark `episode.queueAfterDownload = true` and enqueue for download via `DownloadService.downloadEpisode`.
+
+### Automatic Queueing After Download
+- When an auto-downloaded episode finishes downloading (`DownloadState.downloaded`, 100%), it is automatically appended to the playback queue via `AudioPlayerService.addUpNextEpisode` and persisted.
+- Manually downloaded episodes (`queueAfterDownload == false`) are not automatically added to the queue.
+- Episodes that fail, are cancelled, are deleted, or are marked played before download finishes are not queued, and `queueAfterDownload` is cleared.
+- Duplicates and the currently playing episode are skipped by `addUpNextEpisode`.
 
 ### Deleted Episodes & Cleanup
 - **Deleted episodes:** Marked as played so they are not re-downloaded on subsequent runs (`markDeletedEpisodesAsPlayed` defaults to `true`, and deleting an episode from a subscription with auto-download enabled marks it as played).
@@ -39,15 +45,17 @@ For each subscribed podcast with `autoDownloadCount > 0`:
 
 ## Architecture & Implementation Notes
 
-- **Entity & Persistence (`lib/entities/podcast.dart`, Sembast):**
+- **Entity & Persistence (`lib/entities/podcast.dart`, `lib/entities/episode.dart`, Sembast):**
   - Add `int autoDownloadCount` to `Podcast` (default `5`).
   - Persist `autoDownloadCount` in `Podcast.toMap()` and read it in `Podcast.fromMap()` with a fallback to `5` when absent so existing Sembast records remain backwards-compatible.
+  - Add `bool queueAfterDownload` to `Episode` (default `false`, persisted in Sembast with fallback `false`) so auto-downloaded episodes are still queued even if the app restarts before the download completes.
 - **BLoC (`lib/bloc/podcast/podcast_bloc.dart`):**
   - Add an event/method to update `podcast.autoDownloadCount` and persist via `podcastService.save(podcast, withEpisodes: false)`.
 - **Refresh & Download Integration (`lib/services/podcast/mobile_podcast_service.dart`, `lib/services/download/mobile_download_service.dart`):**
   - After refreshing feeds in `refreshFeeds`, check Wi-Fi connectivity and Battery Saver state, then enqueue missing episodes for each subscription.
   - Enqueueing via `flutter_downloader` is asynchronous, so the background refresh task only needs time to enqueue tasks rather than wait for downloads to finish.
+  - When `MobileDownloadService` observes a completed download with `queueAfterDownload == true`, it clears the flag, saves the episode, and invokes `onAutoDownloadComplete` (`AudioPlayerService.addUpNextEpisode`).
 - **Risk Checks:**
-  - **Sembast persistence:** Additive field with default fallback (`5`); no destructive migration required.
+  - **Sembast persistence:** Additive fields (`Podcast.autoDownloadCount` default `5`, `Episode.queueAfterDownload` default `false`); no destructive migration required.
   - **Android audio focus:** Unaffected.
   - **Dependencies:** Checking Android Battery Saver mode can be done via a small platform `MethodChannel` to `PowerManager.isPowerSaveMode` (avoids adding a new dependency).

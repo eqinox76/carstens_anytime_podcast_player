@@ -93,6 +93,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
   final _playbackError = PublishSubject<int>();
 
   final _queueState = BehaviorSubject<QueueListState>();
+  final _queueLoaded = Completer<void>();
 
   final _sleepState = BehaviorSubject<Sleep>();
 
@@ -121,6 +122,11 @@ class DefaultAudioPlayerService extends AudioPlayerService {
       _initialised = true;
       _handleAudioServiceTransitions();
       _loadQueue();
+    }).catchError((Object e, StackTrace s) {
+      log.warning('Failed to initialise audio service', e, s);
+      if (!_queueLoaded.isCompleted) {
+        _queueLoaded.complete();
+      }
     });
   }
 
@@ -297,9 +303,12 @@ class DefaultAudioPlayerService extends AudioPlayerService {
   Future<void> addUpNextEpisode(Episode episode) async {
     log.fine('addUpNextEpisode Adding ${episode.title} - ${episode.guid}');
 
-    if (episode.guid != _currentEpisode?.guid) {
+    await _queueLoaded.future;
+
+    if (episode.guid != _currentEpisode?.guid && !_queue.any((element) => element.guid == episode.guid)) {
       _queue.add(episode);
       _updateQueueState();
+      await podcastService.saveQueue(_queue);
     }
   }
 
@@ -570,8 +579,14 @@ class DefaultAudioPlayerService extends AudioPlayerService {
   }
 
   Future<void> _loadQueue() async {
-    _queue = await podcastService.loadQueue();
-    _updateQueueState();
+    try {
+      _queue = await podcastService.loadQueue();
+      _updateQueueState();
+    } finally {
+      if (!_queueLoaded.isCompleted) {
+        _queueLoaded.complete();
+      }
+    }
   }
 
   Future<void> _completed() async {
