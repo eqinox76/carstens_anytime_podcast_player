@@ -53,8 +53,6 @@ abstract class Repository {
 
   Future<Episode?> findNextUnplayedEpisode(Podcast podcast);
 
-  Future<Episode?> findNextPlayableEpisode(Episode episode);
-
   Future<Episode> saveEpisode(Episode episode, [bool updateIfSame = false]);
 
   Future<List<Episode>> saveEpisodes(List<Episode> episodes, [bool updateIfSame = false]);

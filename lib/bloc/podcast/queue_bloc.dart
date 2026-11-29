@@ -48,6 +48,8 @@ class QueueBloc extends Bloc {
         if (e != null) {
           await audioPlayerService.moveUpNextEpisode(e, event.oldIndex, event.newIndex);
         }
+      } else if (event is QueueSortEvent) {
+        await audioPlayerService.sortUpNext(event.sortOrder);
       } else if (event is QueueClearEvent) {
         await audioPlayerService.clearUpNext();
       }

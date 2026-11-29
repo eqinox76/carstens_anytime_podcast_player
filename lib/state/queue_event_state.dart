@@ -44,15 +44,28 @@ class QueueMoveEvent extends QueueEvent {
   }) : super(episode: episode);
 }
 
+enum QueueSortOrder {
+  newestFirst,
+  byPodcast,
+}
+
+class QueueSortEvent extends QueueEvent {
+  final QueueSortOrder sortOrder;
+
+  QueueSortEvent({required this.sortOrder});
+}
+
 class QueueClearEvent extends QueueEvent {}
 
 abstract class QueueState {
   final Episode? playing;
   final List<Episode> queue;
+  final QueueSortOrder sortOrder;
 
   QueueState({
     required this.playing,
     required this.queue,
+    this.sortOrder = QueueSortOrder.newestFirst,
   });
 }
 
@@ -60,6 +73,7 @@ class QueueListState extends QueueState {
   QueueListState({
     required super.playing,
     required super.queue,
+    super.sortOrder,
   });
 }
 

@@ -48,13 +48,11 @@ class DefaultAudioPlayerService extends AudioPlayerService {
   var _trimSilence = false;
   var _volumeBoost = false;
   var _queue = <Episode>[];
+  var _queueSortOrder = QueueSortOrder.newestFirst;
   var _sleep = Sleep(type: SleepType.none);
 
   /// The currently playing episode
   Episode? _currentEpisode;
-
-  /// The next episode to play if continuous playback is enabled.
-  Episode? _nextEpisode;
 
   /// The currently 'processed' transcript;
   Transcript? _currentTranscript;
@@ -150,7 +148,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
 
   @override
   Future<void> playEpisode({required Episode episode, bool? resume}) async {
-    return _playNextEpisode(episode: episode, resume: resume, fresh: true);
+    return _playNextEpisode(episode: episode, resume: resume);
   }
 
   @override
@@ -158,7 +156,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
     final latestEpisode = await repository.findLatestPlayableEpisode(podcast);
 
     if (latestEpisode != null) {
-      return _playNextEpisode(episode: latestEpisode, resume: resume, fresh: true);
+      return _playNextEpisode(episode: latestEpisode, resume: resume);
     }
   }
 
@@ -167,7 +165,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
     final nextEpisode = await repository.findNextUnplayedEpisode(podcast);
 
     if (nextEpisode != null) {
-      return _playNextEpisode(episode: nextEpisode, resume: resume, fresh: true);
+      return _playNextEpisode(episode: nextEpisode, resume: resume);
     }
   }
 
@@ -193,7 +191,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
   ///
   /// If we have a downloaded copy of the requested episode we will use that; otherwise we will stream the
   /// episode directly.
-  Future<void> _playNextEpisode({required Episode episode, bool? resume, bool fresh = false}) async {
+  Future<void> _playNextEpisode({required Episode episode, bool? resume}) async {
     if (episode.guid != '' && _initialised) {
       var uri = (await _generateEpisodeUri(episode))!;
 
@@ -216,12 +214,6 @@ class DefaultAudioPlayerService extends AudioPlayerService {
         await _saveCurrentEpisodePosition();
       } else if (currentState == AudioProcessingState.loading) {
         _audioHandler.stop();
-      }
-
-      // If we have a queue, we are currently playing and the user has elected to play something new,
-      // place the current episode at the top of the queue before moving on.
-      if (_currentEpisode != null && _currentEpisode!.guid != episode.guid && _queue.isNotEmpty) {
-        _queue.insert(0, _currentEpisode!);
       }
 
       // If we are attempting to play an episode that is also in the queue, remove it from the queue.
@@ -247,10 +239,6 @@ class DefaultAudioPlayerService extends AudioPlayerService {
         _currentEpisode!.duration = _audioHandler.mediaItem.value?.duration?.inSeconds ?? 0;
 
         await repository.saveEpisode(_currentEpisode!);
-
-        if (fresh && settingsService.autoPlay) {
-          _nextEpisode = await repository.findNextPlayableEpisode(episode);
-        }
       } catch (e) {
         log.fine('Error during playback');
         log.fine(e.toString());
@@ -307,6 +295,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
 
     if (episode.guid != _currentEpisode?.guid && !_queue.any((element) => element.guid == episode.guid)) {
       _queue.add(episode);
+      sortQueueEpisodes(_queue, _queueSortOrder);
       _updateQueueState();
       await podcastService.saveQueue(_queue);
     }
@@ -344,6 +333,14 @@ class DefaultAudioPlayerService extends AudioPlayerService {
   @override
   Future<void> clearUpNext() async {
     _queue.clear();
+    _updateQueueState();
+  }
+
+  @override
+  Future<void> sortUpNext(QueueSortOrder sortOrder) async {
+    _queueSortOrder = sortOrder;
+    settingsService.queueSortOrder = sortOrder.name;
+    sortQueueEpisodes(_queue, sortOrder);
     _updateQueueState();
   }
 
@@ -456,7 +453,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
   }
 
   void _updateQueueState() {
-    _queueState.add(QueueListState(playing: _currentEpisode, queue: _queue));
+    _queueState.add(QueueListState(playing: _currentEpisode, queue: _queue, sortOrder: _queueSortOrder));
   }
 
   Future<String?> _generateEpisodeUri(Episode episode) async {
@@ -580,7 +577,12 @@ class DefaultAudioPlayerService extends AudioPlayerService {
 
   Future<void> _loadQueue() async {
     try {
+      _queueSortOrder = QueueSortOrder.values.firstWhere(
+        (e) => e.name == settingsService.queueSortOrder,
+        orElse: () => QueueSortOrder.newestFirst,
+      );
       _queue = await podcastService.loadQueue();
+      sortQueueEpisodes(_queue, _queueSortOrder);
       _updateQueueState();
     } finally {
       if (!_queueLoaded.isCompleted) {
@@ -608,8 +610,6 @@ class DefaultAudioPlayerService extends AudioPlayerService {
 
     _stopPositionTicker();
 
-    final autoPlay = settingsService.autoPlay;
-
     if (_queue.isNotEmpty && _sleep.type == SleepType.episode) {
       log.fine('Sleeping at end of episode');
 
@@ -617,27 +617,15 @@ class DefaultAudioPlayerService extends AudioPlayerService {
       _playingState.add(AudioState.pausing);
       _stopSleepTicker();
     } else if (_queue.isEmpty) {
-      log.fine('Queue is empty so we will stop unless Autoplay ($autoPlay)');
+      log.fine('Queue is empty so we will stop');
 
-      if (autoPlay && _nextEpisode != null) {
-        if (_nextEpisode != null) {
-          playEpisode(episode: _nextEpisode!);
-        } else {
-          _queue = <Episode>[];
-          _currentEpisode = null;
-          _playingState.add(AudioState.stopped);
+      _queue = <Episode>[];
+      _currentEpisode = null;
+      _playingState.add(AudioState.stopped);
 
-          await _audioHandler.customAction('queueend');
-        }
-      } else {
-        _queue = <Episode>[];
-        _currentEpisode = null;
-        _playingState.add(AudioState.stopped);
+      _updateEpisodeState();
 
-        _updateEpisodeState();
-
-        await _audioHandler.customAction('queueend');
-      }
+      await _audioHandler.customAction('queueend');
     } else {
       log.fine('Queue has ${_queue.length} episodes left');
       _currentEpisode = null;
@@ -1220,4 +1208,26 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
       log.fine(' - Cannot save position as episode is null');
     }
   }
+}
+
+void sortQueueEpisodes(List<Episode> episodes, QueueSortOrder sortOrder) {
+  final epoch = DateTime.fromMillisecondsSinceEpoch(0);
+
+  episodes.sort((a, b) {
+    final dateA = a.publicationDate ?? epoch;
+    final dateB = b.publicationDate ?? epoch;
+
+    switch (sortOrder) {
+      case QueueSortOrder.newestFirst:
+        return dateB.compareTo(dateA);
+      case QueueSortOrder.byPodcast:
+        final podcastA = (a.podcast ?? '').toLowerCase();
+        final podcastB = (b.podcast ?? '').toLowerCase();
+        final podcastComparison = podcastA.compareTo(podcastB);
+        if (podcastComparison != 0) {
+          return podcastComparison;
+        }
+        return dateA.compareTo(dateB);
+    }
+  });
 }

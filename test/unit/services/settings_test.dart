@@ -121,13 +121,6 @@ void main() {
     expect(mobileSettingsService?.deleteDownloadedPlayedEpisodes, true);
   }, timeout: const Timeout(Duration(milliseconds: timeout)));
 
-  test('Test autoplay toggle', () async {
-    expect(mobileSettingsService?.autoPlay, false);
-    expectLater(settingsListener, emits('autoplay'));
-    mobileSettingsService?.autoPlay = true;
-    expect(mobileSettingsService?.autoPlay, true);
-  }, timeout: const Timeout(Duration(milliseconds: timeout)));
-
   test('Test layout order', () async {
     expect(mobileSettingsService?.layoutOrder, 'alphabetical');
     expectLater(settingsListener, emits('layoutOrder'));
@@ -180,5 +173,12 @@ void main() {
     expectLater(settingsListener, emits('lastFeedRefresh'));
     mobileSettingsService?.lastFeedRefresh = latest;
     expect(mobileSettingsService?.lastFeedRefresh, latest);
+  }, timeout: const Timeout(Duration(milliseconds: timeout)));
+
+  test('Test queue sort order', () async {
+    expect(mobileSettingsService?.queueSortOrder, 'newestFirst');
+    expectLater(settingsListener, emits('queueSortOrder'));
+    mobileSettingsService?.queueSortOrder = 'byPodcast';
+    expect(mobileSettingsService?.queueSortOrder, 'byPodcast');
   }, timeout: const Timeout(Duration(milliseconds: timeout)));
 }

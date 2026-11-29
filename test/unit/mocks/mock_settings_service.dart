@@ -59,9 +59,6 @@ class MockSettingsService extends SettingsService {
   bool volumeBoost = false;
 
   @override
-  bool autoPlay = false;
-
-  @override
   bool backgroundUpdate = false;
 
   @override
@@ -72,6 +69,9 @@ class MockSettingsService extends SettingsService {
 
   @override
   DateTime lastFeedRefresh = DateTime.utc(1970, 1, 1);
+
+  @override
+  String queueSortOrder = 'newestFirst';
 
   @override
   Stream<String> get settingsListener => PublishSubject<String>().stream;

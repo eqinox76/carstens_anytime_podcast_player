@@ -1,0 +1,48 @@
+# Up Next Queue & Playback Behavior
+
+## Overview
+
+Simplifies end-of-episode playback so playback stops when the Up Next queue is empty, and adds a sort direction toggle directly in the queue view.
+
+## Behavior & Rules
+
+### Queue Ordering & Next Episode
+- **Persisted Order:** The queue is stored in Sembast as an ordered list of episode GUIDs (`Queue`), and the active sort order is persisted in `SettingsService` (`SharedPreferences` key `'queueSortOrder'`, defaulting to `newestFirst`).
+- **Adding Episodes:** `addUpNextEpisode` appends new episodes and re-sorts `_queue` using the active `QueueSortOrder`.
+- **Startup:** `_loadQueue` restores the persisted `QueueSortOrder` and sorts the loaded queue accordingly.
+- **Manual Reordering:** Items can be dragged and dropped in `UpNextView` (`ReorderableListView`) to adjust order manually.
+
+### End-of-Episode Playback (`_completed`)
+When the currently playing episode finishes:
+1. **Sleep timer (end of episode) with non-empty queue:** Playback pauses instead of advancing.
+2. **Non-empty queue:** The episode at index `0` is removed from the front of the queue and played next.
+3. **Empty queue:** Playback stops immediately (`AudioState.stopped` and `'queueend'`). Continuous autoplay into another episode is disabled.
+
+### Sort Direction Toggle
+Toggling the sort direction in the queue view sorts the current queue in place, persists the preference, and updates `QueueListState`:
+- **Newest first (`QueueSortOrder.newestFirst`):** Sorts all queued episodes by `publicationDate` descending.
+- **By podcast (`QueueSortOrder.byPodcast`):** Two-step sort:
+  1. First by subscription name (`Episode.podcast`, case-insensitive ascending).
+  2. Within each subscription, **oldest first** (`publicationDate` ascending).
+
+## UI
+
+- **Queue View (`lib/ui/podcast/up_next_view.dart`):** A compact toggle button (`Newest first` / `By podcast`) sits next to `Clear Queue` in the `Playing Next` header row (disabled when the queue is empty).
+- **Settings (`lib/ui/settings/settings.dart`):** The Continuous Play toggle is removed since playback always stops when the queue is empty.
+
+## Architecture & Implementation Notes
+
+- **State & Events (`lib/state/queue_event_state.dart`):**
+  - `QueueSortOrder` enum (`newestFirst`, `byPodcast`).
+  - `QueueSortEvent` carrying the target `QueueSortOrder`.
+  - `sortOrder` field on `QueueState` and `QueueListState`.
+- **Settings (`lib/services/settings/settings_service.dart`, `lib/services/settings/mobile_settings_service.dart`):**
+  - Stores and retrieves `queueSortOrder` in `SharedPreferences`.
+- **BLoC (`lib/bloc/podcast/queue_bloc.dart`):**
+  - Handles `QueueSortEvent` by calling `audioPlayerService.sortUpNext(event.sortOrder)` and persists the updated order via debounced `podcastService.saveQueue(...)`.
+- **Audio Service (`lib/services/audio/audio_player_service.dart`, `lib/services/audio/default_audio_player_service.dart`):**
+  - Implements `sortUpNext` and `sortQueueEpisodes`.
+  - Re-sorts on `addUpNextEpisode` and `_loadQueue` using the persisted `QueueSortOrder`.
+  - Simplified `_completed()` to stop directly when `_queue.isEmpty`.
+- **Tests (`test/unit/services/queue_sort_test.dart`, `test/unit/services/settings_test.dart`):**
+  - Covers `newestFirst`, two-step `byPodcast`, null `publicationDate` handling, and `queueSortOrder` persistence.

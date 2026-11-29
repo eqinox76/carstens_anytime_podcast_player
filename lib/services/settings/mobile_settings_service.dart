@@ -211,17 +211,6 @@ class MobileSettingsService extends SettingsService {
   }
 
   @override
-  set autoPlay(bool autoPlay) {
-    _sharedPreferences.setBool('autoplay', autoPlay);
-    settingsNotifier.sink.add('autoplay');
-  }
-
-  @override
-  bool get autoPlay {
-    return _sharedPreferences.getBool('autoplay') ?? false;
-  }
-
-  @override
   set backgroundUpdate(bool backgroundUpdate) {
     _sharedPreferences.setBool('backgroundUpdate', backgroundUpdate);
     settingsNotifier.sink.add('backgroundUpdate');
@@ -266,6 +255,17 @@ class MobileSettingsService extends SettingsService {
         _sharedPreferences.getInt('lastFeedRefresh') ?? DateTime.utc(1970, 1, 1).millisecondsSinceEpoch;
 
     return DateTime.fromMillisecondsSinceEpoch(lastUpdate);
+  }
+
+  @override
+  set queueSortOrder(String queueSortOrder) {
+    _sharedPreferences.setString('queueSortOrder', queueSortOrder);
+    settingsNotifier.sink.add('queueSortOrder');
+  }
+
+  @override
+  String get queueSortOrder {
+    return _sharedPreferences.getString('queueSortOrder') ?? 'newestFirst';
   }
 
   @override

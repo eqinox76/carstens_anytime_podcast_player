@@ -32,7 +32,6 @@ class SettingsBloc extends Bloc {
   final BehaviorSubject<String> _layoutOrder = BehaviorSubject<String>();
   final BehaviorSubject<bool> _layoutHighlight = BehaviorSubject<bool>();
   final BehaviorSubject<bool> _layoutCount = BehaviorSubject<bool>();
-  final BehaviorSubject<bool> _autoPlay = BehaviorSubject<bool>();
   final BehaviorSubject<bool> _backgroundUpdate = BehaviorSubject<bool>();
   final BehaviorSubject<bool> _backgroundUpdateMobileData = BehaviorSubject<bool>();
   final BehaviorSubject<bool> _updateNotification = BehaviorSubject<bool>();
@@ -73,7 +72,6 @@ class SettingsBloc extends Bloc {
       layoutOrder: settingsService.layoutOrder,
       layoutHighlight: settingsService.layoutHighlight,
       layoutCount: settingsService.layoutCount,
-      autoPlay: settingsService.autoPlay,
       backgroundUpdate: settingsService.backgroundUpdate,
       backgroundUpdateMobileData: settingsService.backgroundUpdateMobileData,
       updatesNotification: settingsService.updateNotification,
@@ -185,12 +183,6 @@ class SettingsBloc extends Bloc {
       settingsService.layoutCount = count;
     });
 
-    _autoPlay.listen((autoPlay) {
-      _currentSettings = _currentSettings.copyWith(autoPlay: autoPlay);
-      _settings.add(_currentSettings);
-      settingsService.autoPlay = autoPlay;
-    });
-
     _backgroundUpdate.listen((backgroundUpdates) {
       _currentSettings = _currentSettings.copyWith(backgroundUpdate: backgroundUpdates);
       _settings.add(_currentSettings);
@@ -257,8 +249,6 @@ class SettingsBloc extends Bloc {
   void Function(bool) get layoutHighlight => _layoutHighlight.add;
 
   void Function(bool) get layoutCount => _layoutCount.add;
-
-  void Function(bool) get autoPlay => _autoPlay.add;
 
   void Function(bool) get backgroundUpdates => _backgroundUpdate.add;
 

@@ -94,6 +94,9 @@ abstract class AudioPlayerService {
   /// Empty the up next queue
   Future<void> clearUpNext();
 
+  /// Sort the up next queue
+  Future<void> sortUpNext(QueueSortOrder sortOrder);
+
   /// Call when the app is about to be suspended.
   Future<void> suspend();
 

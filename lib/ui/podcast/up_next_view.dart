@@ -89,7 +89,7 @@ class UpNextView extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16.0, 0.0, 24.0, 8.0),
+                    padding: const EdgeInsets.fromLTRB(16.0, 0.0, 8.0, 8.0),
                     child: Text(
                       L.of(context)!.playing_next_queue_label,
                       style: Theme.of(context).textTheme.titleLarge,
@@ -97,8 +97,45 @@ class UpNextView extends StatelessWidget {
                   ),
                   const Spacer(),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16.0, 0.0, 24.0, 8.0),
+                    padding: const EdgeInsets.fromLTRB(4.0, 0.0, 4.0, 8.0),
+                    child: Builder(builder: (context) {
+                      final isEmpty = !snapshot.hasData || snapshot.data!.queue.isEmpty;
+                      final sortOrder = snapshot.data?.sortOrder ?? QueueSortOrder.newestFirst;
+                      final nextSortOrder = sortOrder == QueueSortOrder.newestFirst
+                          ? QueueSortOrder.byPodcast
+                          : QueueSortOrder.newestFirst;
+                      final color = isEmpty ? Theme.of(context).disabledColor : Theme.of(context).primaryColor;
+
+                      return TextButton.icon(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        onPressed: isEmpty
+                            ? null
+                            : () {
+                                queueBloc.queueEvent(QueueSortEvent(sortOrder: nextSortOrder));
+                              },
+                        icon: Icon(
+                          sortOrder == QueueSortOrder.newestFirst ? Icons.schedule : Icons.podcasts,
+                          size: 16.0,
+                          color: color,
+                        ),
+                        label: Text(
+                          sortOrder == QueueSortOrder.newestFirst ? 'Newest first' : 'By podcast',
+                          style: Theme.of(context).textTheme.titleSmall!.copyWith(
+                                fontSize: 12.0,
+                                color: color,
+                              ),
+                        ),
+                      );
+                    }),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4.0, 0.0, 16.0, 8.0),
                     child: TextButton(
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
                       onPressed: snapshot.hasData && snapshot.data!.queue.isEmpty
                           ? null
                           : () {
@@ -195,13 +232,7 @@ class UpNextView extends StatelessWidget {
                             ),
                           );
                         },
-                        onReorder: (int oldIndex, int newIndex) {
-                          /// Seems odd to have to do this, but this -1 was taken from
-                          /// the Flutter docs.
-                          if (oldIndex < newIndex) {
-                            newIndex -= 1;
-                          }
-
+                        onReorderItem: (int oldIndex, int newIndex) {
                           queueBloc.queueEvent(QueueMoveEvent(
                             episode: snapshot.data!.queue[oldIndex],
                             oldIndex: oldIndex,

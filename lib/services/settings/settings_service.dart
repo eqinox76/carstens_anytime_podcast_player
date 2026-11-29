@@ -73,10 +73,6 @@ abstract class SettingsService {
 
   bool get layoutCount;
 
-  set autoPlay(bool autoPlay);
-
-  bool get autoPlay;
-
   set backgroundUpdate(bool backgroundUpdate);
 
   bool get backgroundUpdate;
@@ -94,4 +90,8 @@ abstract class SettingsService {
   set lastFeedRefresh(DateTime lastFeedRefresh);
 
   DateTime get lastFeedRefresh;
+
+  set queueSortOrder(String queueSortOrder);
+
+  String get queueSortOrder;
 }

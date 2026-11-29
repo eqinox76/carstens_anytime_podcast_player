@@ -635,21 +635,6 @@ void main() {
       episode = await persistenceService!.findNextUnplayedEpisode(podcast1);
 
       expect(episode!.guid, 'EP003');
-
-      episode = await persistenceService!.findNextPlayableEpisode(podcast1.episodes[0]);
-
-      expect(episode!.guid, 'EP004');
-
-      podcast1.filter = PodcastEpisodeFilter.started;
-      await persistenceService!.savePodcast(podcast1);
-
-      episode = await persistenceService!.findNextPlayableEpisode(podcast1.episodes[0]);
-
-      expect(episode!.guid, 'EP003');
-
-      // Reset
-      podcast1.filter = PodcastEpisodeFilter.none;
-      await persistenceService!.savePodcast(podcast1);
     });
 
 

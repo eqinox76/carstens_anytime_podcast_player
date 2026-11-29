@@ -56,9 +56,6 @@ class AppSettings {
   /// True if we display the unplayed episode count.
   final bool layoutCount;
 
-  /// True if auto play is enabled.
-  final bool autoPlay;
-
   /// True if background updating of episodes is enabled.
   final bool backgroundUpdate;
 
@@ -86,7 +83,6 @@ class AppSettings {
     required this.layoutOrder,
     required this.layoutHighlight,
     required this.layoutCount,
-    required this.autoPlay,
     required this.backgroundUpdate,
     required this.backgroundUpdateMobileData,
     required this.updatesNotification,
@@ -110,7 +106,6 @@ class AppSettings {
         layoutOrder = 'alphabetical',
         layoutHighlight = false,
         layoutCount = false,
-        autoPlay = false,
         backgroundUpdate = false,
         backgroundUpdateMobileData = false,
         updatesNotification = false;
@@ -134,7 +129,6 @@ class AppSettings {
     String? layoutOrder,
     bool? layoutHighlight,
     bool? layoutCount,
-    bool? autoPlay,
     bool? backgroundUpdate,
     bool? backgroundUpdateMobileData,
     bool? updatesNotification,
@@ -157,7 +151,6 @@ class AppSettings {
         layoutOrder: layoutOrder ?? this.layoutOrder,
         layoutHighlight: layoutHighlight ?? this.layoutHighlight,
         layoutCount: layoutCount ?? this.layoutCount,
-        autoPlay: autoPlay ?? this.autoPlay,
         backgroundUpdate: backgroundUpdate ?? this.backgroundUpdate,
         backgroundUpdateMobileData: backgroundUpdateMobileData ?? this.backgroundUpdateMobileData,
         updatesNotification: updatesNotification ?? this.updatesNotification,
