@@ -25,8 +25,8 @@ const feedbackUrl = String.fromEnvironment('FEEDBACK_URL', defaultValue: '');
 class Environment {
   static const _applicationName = 'Anytime';
   static const _applicationUrl = 'https://github.com/eqinox76/carstens_anytime_podcast_player';
-  static const _projectVersion = '0.1';
-  static const _build = '253';
+  static const _projectVersion = '0.2';
+  static const _build = '254';
 
   static var _agentString = userAgentAppString;
 
