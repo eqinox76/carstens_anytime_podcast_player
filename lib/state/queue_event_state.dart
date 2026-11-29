@@ -8,17 +8,15 @@ import 'package:anytime/entities/podcast.dart';
 abstract class QueueEvent {
   Podcast? podcast;
   Episode? episode;
-  int? position;
 
   QueueEvent({
     this.podcast,
     this.episode,
-    this.position,
   });
 }
 
 class QueueAddEvent extends QueueEvent {
-  QueueAddEvent({required Episode super.episode, super.position});
+  QueueAddEvent({required Episode super.episode});
 }
 
 class QueueRemoveEvent extends QueueEvent {

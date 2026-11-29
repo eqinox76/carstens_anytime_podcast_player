@@ -16,6 +16,7 @@ import 'package:anytime/entities/sleep.dart';
 import 'package:anytime/entities/transcript.dart';
 import 'package:anytime/repository/repository.dart';
 import 'package:anytime/services/audio/audio_player_service.dart';
+import 'package:anytime/services/download/download_service.dart';
 import 'package:anytime/services/podcast/podcast_service.dart';
 import 'package:anytime/services/settings/settings_service.dart';
 import 'package:anytime/state/episode_state.dart';
@@ -40,6 +41,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
   final Repository repository;
   final SettingsService settingsService;
   final PodcastService podcastService;
+  DownloadService? downloadService;
 
   late AudioHandler _audioHandler;
   var _initialised = false;
@@ -99,7 +101,19 @@ class DefaultAudioPlayerService extends AudioPlayerService {
     required this.repository,
     required this.settingsService,
     required this.podcastService,
+    this.downloadService,
+    AudioHandler? audioHandler,
   }) {
+    _listenRepositoryEpisodeEvents();
+
+    if (audioHandler != null) {
+      _audioHandler = audioHandler;
+      _initialised = true;
+      _handleAudioServiceTransitions();
+      _loadQueue();
+      return;
+    }
+
     AudioService.init(
       builder: () => _DefaultAudioPlayerHandler(
         repository: repository,
@@ -124,6 +138,51 @@ class DefaultAudioPlayerService extends AudioPlayerService {
       log.warning('Failed to initialise audio service', e, s);
       if (!_queueLoaded.isCompleted) {
         _queueLoaded.complete();
+      }
+    });
+  }
+
+  void _listenRepositoryEpisodeEvents() {
+    repository.episodeListener.listen((event) async {
+      if (event is EpisodeUpdateState) {
+        final updated = event.episode;
+        var changed = false;
+        var removedFromQueue = false;
+
+        final index = _queue.indexWhere((e) => e.guid == updated.guid);
+        if (index >= 0) {
+          if (updated.played) {
+            _queue.removeAt(index);
+            removedFromQueue = true;
+          } else {
+            _queue[index] = updated;
+          }
+          changed = true;
+        }
+
+        if (_currentEpisode?.guid == updated.guid) {
+          _currentEpisode!.downloadState = updated.downloadState;
+          _currentEpisode!.downloadPercentage = updated.downloadPercentage;
+          _currentEpisode!.downloadTaskId = updated.downloadTaskId;
+          _currentEpisode!.filepath = updated.filepath;
+          _currentEpisode!.filename = updated.filename;
+          _currentEpisode!.played = updated.played;
+          changed = true;
+        }
+
+        if (changed) {
+          _updateQueueState();
+          if (removedFromQueue) {
+            await podcastService.saveQueue(_queue);
+          }
+        }
+      } else if (event is EpisodeDeleteState) {
+        final before = _queue.length;
+        _queue.removeWhere((e) => e.guid == event.episode.guid);
+        if (_queue.length != before) {
+          _updateQueueState();
+          await podcastService.saveQueue(_queue);
+        }
       }
     });
   }
@@ -173,7 +232,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
   Future<void> addUpNextLatestEpisode({required Podcast podcast}) async {
     final latestEpisode = await repository.findLatestPlayableEpisode(podcast);
 
-    if (latestEpisode != null && !_queue.contains(latestEpisode)) {
+    if (latestEpisode != null && !_queue.any((e) => e.guid == latestEpisode.guid)) {
       return addUpNextEpisode(latestEpisode);
     }
   }
@@ -182,8 +241,18 @@ class DefaultAudioPlayerService extends AudioPlayerService {
   Future<void> addUpNextUnplayedEpisode({required Podcast podcast, bool? resume}) async {
     final nextEpisode = await repository.findNextUnplayedEpisode(podcast);
 
-    if (nextEpisode != null && !_queue.contains(nextEpisode)) {
+    if (nextEpisode != null && !_queue.any((e) => e.guid == nextEpisode.guid)) {
       return addUpNextEpisode(nextEpisode);
+    }
+  }
+
+  void _requeueInterruptedEpisode(Episode? previous) {
+    if (previous != null &&
+        !previous.played &&
+        previous.downloadState != DownloadState.none &&
+        !_queue.any((e) => e.guid == previous.guid)) {
+      _queue.add(previous);
+      sortQueueEpisodes(_queue, _queueSortOrder);
     }
   }
 
@@ -216,6 +285,10 @@ class DefaultAudioPlayerService extends AudioPlayerService {
         _audioHandler.stop();
       }
 
+      if (_currentEpisode != null && _currentEpisode!.guid != episode.guid) {
+        _requeueInterruptedEpisode(_currentEpisode);
+      }
+
       // If we are attempting to play an episode that is also in the queue, remove it from the queue.
       _queue.removeWhere((e) => episode.guid == e.guid);
 
@@ -226,6 +299,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
       /// Update the state of the queue.
       _updateQueueState();
       _updateEpisodeState();
+      await podcastService.saveQueue(_queue);
 
       /// And the position of our current episode.
       _broadcastEpisodePosition(_currentEpisode!);
@@ -294,10 +368,48 @@ class DefaultAudioPlayerService extends AudioPlayerService {
     await _queueLoaded.future;
 
     if (episode.guid != _currentEpisode?.guid && !_queue.any((element) => element.guid == episode.guid)) {
+      final needsDownload = episode.downloadState != DownloadState.downloaded &&
+          episode.downloadState != DownloadState.downloading &&
+          episode.downloadState != DownloadState.queued &&
+          downloadService != null;
+
+      var needsSave = false;
+      if (episode.played) {
+        episode.played = false;
+        needsSave = true;
+      }
+
+      if (needsDownload) {
+        episode.downloadState = DownloadState.queued;
+        episode.downloadPercentage = 0;
+        needsSave = true;
+      }
+
+      if (needsSave) {
+        episode = await repository.saveEpisode(episode);
+      }
+
       _queue.add(episode);
       sortQueueEpisodes(_queue, _queueSortOrder);
       _updateQueueState();
       await podcastService.saveQueue(_queue);
+
+      if (needsDownload) {
+        final ok = await downloadService!.downloadEpisode(episode);
+        final stillQueuedOrPlaying =
+            _queue.any((e) => e.guid == episode.guid) || _currentEpisode?.guid == episode.guid;
+
+        if (!stillQueuedOrPlaying) {
+          final stored = (await repository.findEpisodeByGuid(episode.guid)) ?? episode;
+          if (stored.downloadState != DownloadState.none || stored.queueAfterDownload) {
+            await podcastService.deleteDownload(stored);
+          }
+        } else if (!ok) {
+          episode.downloadState = DownloadState.none;
+          await repository.saveEpisode(episode);
+          _updateQueueState();
+        }
+      }
     }
   }
 
@@ -306,12 +418,20 @@ class DefaultAudioPlayerService extends AudioPlayerService {
     var removed = false;
     log.fine('removeUpNextEpisode Removing ${episode.title} - ${episode.guid}');
 
+    await _queueLoaded.future;
+
     var i = _queue.indexWhere((element) => element.guid == episode.guid);
 
     if (i >= 0) {
       removed = true;
       _queue.removeAt(i);
       _updateQueueState();
+      await podcastService.saveQueue(_queue);
+    }
+
+    final stored = (await repository.findEpisodeByGuid(episode.guid)) ?? episode;
+    if (stored.downloadState != DownloadState.none || stored.queueAfterDownload) {
+      await podcastService.deleteDownload(stored);
     }
 
     return removed;
@@ -326,14 +446,51 @@ class DefaultAudioPlayerService extends AudioPlayerService {
 
     _queue.insert(newIndex, oldEpisode);
     _updateQueueState();
+    await podcastService.saveQueue(_queue);
 
     return moved;
   }
 
   @override
   Future<void> clearUpNext() async {
+    await _queueLoaded.future;
+
+    final episodesToRemove = List<Episode>.from(_queue);
     _queue.clear();
     _updateQueueState();
+    await podcastService.saveQueue(_queue);
+
+    for (final ep in episodesToRemove) {
+      final stored = (await repository.findEpisodeByGuid(ep.guid)) ?? ep;
+      if (stored.downloadState != DownloadState.none || stored.queueAfterDownload) {
+        await podcastService.deleteDownload(stored);
+      }
+    }
+  }
+
+  @override
+  Future<void> removePodcastEpisodes(String pguid) async {
+    await _queueLoaded.future;
+
+    if (_currentEpisode?.pguid == pguid) {
+      _currentEpisode = null;
+      _updateEpisodeState();
+      await _audioHandler.stop();
+    }
+
+    final beforeLength = _queue.length;
+    _queue.removeWhere((e) => e.pguid == pguid);
+    _updateQueueState();
+    if (_queue.length != beforeLength) {
+      await podcastService.saveQueue(_queue);
+    }
+
+    final podcastEpisodes = await repository.findEpisodesByPodcastGuid(pguid);
+    for (final ep in podcastEpisodes) {
+      if (ep.downloadState != DownloadState.none || ep.queueAfterDownload) {
+        await podcastService.deleteDownload(ep);
+      }
+    }
   }
 
   @override
@@ -342,12 +499,17 @@ class DefaultAudioPlayerService extends AudioPlayerService {
     settingsService.queueSortOrder = sortOrder.name;
     sortQueueEpisodes(_queue, sortOrder);
     _updateQueueState();
+    await podcastService.saveQueue(_queue);
   }
 
   @override
   Future<void> stop() async {
+    final previous = _currentEpisode;
     _currentEpisode = null;
+    _requeueInterruptedEpisode(previous);
+    _updateQueueState();
     _updateEpisodeState();
+    await podcastService.saveQueue(_queue);
     await _audioHandler.stop();
   }
 
@@ -433,6 +595,15 @@ class DefaultAudioPlayerService extends AudioPlayerService {
 
     await PersistentState.clearState();
 
+    if (_currentEpisode != null) {
+      final beforeLength = _queue.length;
+      _queue.removeWhere((e) => e.guid == _currentEpisode!.guid);
+      if (_queue.length != beforeLength) {
+        await podcastService.saveQueue(_queue);
+      }
+    }
+
+    _updateQueueState();
     _episodeEvent.sink.add(_currentEpisode);
 
     return Future.value(_currentEpisode);
@@ -581,9 +752,21 @@ class DefaultAudioPlayerService extends AudioPlayerService {
         (e) => e.name == settingsService.queueSortOrder,
         orElse: () => QueueSortOrder.newestFirst,
       );
-      _queue = await podcastService.loadQueue();
+      final loadedQueue = await podcastService.loadQueue();
+      _queue = loadedQueue.where((e) => !e.played && e.guid != _currentEpisode?.guid).toList();
+
+      final downloads = await repository.findDownloads();
+      for (final downloaded in downloads) {
+        if (downloaded.played) {
+          await podcastService.deleteDownload(downloaded);
+        } else if (downloaded.guid != _currentEpisode?.guid && !_queue.any((e) => e.guid == downloaded.guid)) {
+          _queue.add(downloaded);
+        }
+      }
+
       sortQueueEpisodes(_queue, _queueSortOrder);
       _updateQueueState();
+      await podcastService.saveQueue(_queue);
     } finally {
       if (!_queueLoaded.isCompleted) {
         _queueLoaded.complete();
@@ -602,9 +785,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
     /// can delete the episode.
     final sleepy = _sleep.type == SleepType.episode && _queue.isNotEmpty;
 
-    if (settingsService.deleteDownloadedPlayedEpisodes &&
-        _currentEpisode?.downloadState == DownloadState.downloaded &&
-        !sleepy) {
+    if (_currentEpisode != null && _currentEpisode!.downloadState != DownloadState.none && !sleepy) {
       await podcastService.deleteDownload(_currentEpisode!);
     }
 
@@ -623,7 +804,9 @@ class DefaultAudioPlayerService extends AudioPlayerService {
       _currentEpisode = null;
       _playingState.add(AudioState.stopped);
 
+      _updateQueueState();
       _updateEpisodeState();
+      await podcastService.saveQueue(_queue);
 
       await _audioHandler.customAction('queueend');
     } else {
@@ -639,7 +822,8 @@ class DefaultAudioPlayerService extends AudioPlayerService {
 
   /// This method is called when audio_service sends a [AudioProcessingState.loading] event.
   void _loadEpisodeAncillaryItems() async {
-    if (_currentEpisode == null) {
+    final loadingEpisode = _currentEpisode;
+    if (loadingEpisode == null) {
       log.fine('_onLoadEpisode: _episode is null - cannot load!');
       return;
     }
@@ -647,23 +831,30 @@ class DefaultAudioPlayerService extends AudioPlayerService {
     _updateEpisodeState();
 
     // Chapters
-    if (_currentEpisode!.streaming) {
-      if (_currentEpisode!.chaptersUrl != null && _currentEpisode!.chaptersUrl!.isNotEmpty) {
-        _currentEpisode!.chaptersLoading = true;
-        _currentEpisode!.chapters = <Chapter>[];
+    if (loadingEpisode.streaming) {
+      if (loadingEpisode.chaptersUrl != null && loadingEpisode.chaptersUrl!.isNotEmpty) {
+        loadingEpisode.chaptersLoading = true;
+        loadingEpisode.chapters = <Chapter>[];
 
         _updateEpisodeState();
 
         await _onUpdatePosition();
 
-        log.fine('Loading chapters from ${_currentEpisode!.chaptersUrl}');
+        log.fine('Loading chapters from ${loadingEpisode.chaptersUrl}');
 
-        _currentEpisode!.chapters = await podcastService.loadChaptersByUrl(url: _currentEpisode!.chaptersUrl!);
-        _currentEpisode!.chaptersLoading = false;
-      } else {
-        var mp3Info = await MP3Processor.fromUri(_currentEpisode!.contentUrl!);
+        final chapters = await podcastService.loadChaptersByUrl(url: loadingEpisode.chaptersUrl!);
+        if (_currentEpisode?.guid != loadingEpisode.guid) {
+          return;
+        }
+        loadingEpisode.chapters = chapters;
+        loadingEpisode.chaptersLoading = false;
+      } else if (loadingEpisode.contentUrl != null) {
+        try {
+          var mp3Info = await MP3Processor.fromUri(loadingEpisode.contentUrl!);
+          if (_currentEpisode?.guid != loadingEpisode.guid) {
+            return;
+          }
 
-        if (mp3Info.id3 != null) {
           if (mp3Info.id3?.chapters != null) {
             final chapters = <Chapter>[];
 
@@ -683,16 +874,30 @@ class DefaultAudioPlayerService extends AudioPlayerService {
               ));
             }
 
-            _currentEpisode!.chapters = chapters;
+            loadingEpisode.chapters = chapters;
           }
+        } catch (e) {
+          log.fine('Could not read ID3 chapters from stream: $e');
         }
+      }
+
+      if (_currentEpisode?.guid != loadingEpisode.guid) {
+        return;
       }
 
       _updateEpisodeState();
 
-      log.fine('We have ${_currentEpisode!.chapters.length} chapters');
+      log.fine('We have ${loadingEpisode.chapters.length} chapters');
 
-      _currentEpisode = await repository.saveEpisode(_currentEpisode!);
+      final saved = await repository.saveEpisode(loadingEpisode);
+      if (_currentEpisode?.guid != loadingEpisode.guid) {
+        return;
+      }
+      _currentEpisode = saved;
+    }
+
+    if (_currentEpisode?.guid != loadingEpisode.guid) {
+      return;
     }
 
     if (_currentEpisode!.hasTranscripts) {
@@ -714,6 +919,10 @@ class DefaultAudioPlayerService extends AudioPlayerService {
         }
       } else {
         transcript = await repository.findTranscriptById(_currentEpisode!.transcriptId!);
+      }
+
+      if (_currentEpisode?.guid != loadingEpisode.guid) {
+        return;
       }
 
       if (transcript != null) {
@@ -759,7 +968,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
       log.fine(
           '_saveCurrentEpisodePosition(): Current position is $currentPosition - stored position is ${_currentEpisode!.position} complete is $complete');
 
-      if (currentPosition != _currentEpisode!.position) {
+      if (complete || currentPosition != _currentEpisode!.position) {
         _currentEpisode!.position = complete ? 0 : currentPosition;
         _currentEpisode!.played = complete;
 

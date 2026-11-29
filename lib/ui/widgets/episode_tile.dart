@@ -4,7 +4,6 @@
 
 import 'package:anytime/bloc/podcast/audio_bloc.dart';
 import 'package:anytime/bloc/podcast/episode_bloc.dart';
-import 'package:anytime/bloc/podcast/podcast_bloc.dart';
 import 'package:anytime/bloc/podcast/queue_bloc.dart';
 import 'package:anytime/bloc/settings/settings_bloc.dart';
 import 'package:anytime/entities/app_settings.dart';
@@ -21,7 +20,6 @@ import 'package:anytime/ui/widgets/tile_image.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_dialogs/flutter_dialogs.dart';
 import 'package:intl/intl.dart' show DateFormat;
 import 'package:provider/provider.dart';
 import 'package:rxdart/rxdart.dart';
@@ -29,16 +27,12 @@ import 'package:rxdart/rxdart.dart';
 /// This class builds a tile for each episode in the podcast feed.
 class EpisodeTile extends StatelessWidget {
   final Episode episode;
-  final bool download;
-  final bool play;
   final bool playing;
   final bool queued;
 
   const EpisodeTile({
     super.key,
     required this.episode,
-    required this.download,
-    required this.play,
     this.playing = false,
     this.queued = false,
   });
@@ -51,25 +45,17 @@ class EpisodeTile extends StatelessWidget {
       if (defaultTargetPlatform == TargetPlatform.iOS) {
         return _CupertinoAccessibleEpisodeTile(
           episode: episode,
-          download: download,
-          play: play,
-          playing: playing,
           queued: queued,
         );
       } else {
         return _AndroidAccessibleEpisodeTile(
           episode: episode,
-          download: download,
-          play: play,
-          playing: playing,
           queued: queued,
         );
       }
     } else {
       return ExpandableEpisodeTile(
         episode: episode,
-        download: download,
-        play: play,
         playing: playing,
         queued: queued,
       );
@@ -86,16 +72,12 @@ class EpisodeTile extends StatelessWidget {
 /// TODO: Replace [Opacity] with [Container] with a transparent colour.
 class ExpandableEpisodeTile extends StatefulWidget {
   final Episode episode;
-  final bool download;
-  final bool play;
   final bool playing;
   final bool queued;
 
   const ExpandableEpisodeTile({
     super.key,
     required this.episode,
-    required this.download,
-    required this.play,
     this.playing = false,
     this.queued = false,
   });
@@ -114,6 +96,11 @@ class _ExpandableEpisodeTileState extends State<ExpandableEpisodeTile> {
     final episodeBloc = Provider.of<EpisodeBloc>(context);
     final queueBloc = Provider.of<QueueBloc>(context);
 
+    final isQueued = widget.queued ||
+        widget.episode.downloaded ||
+        widget.episode.downloadState == DownloadState.downloading ||
+        widget.episode.downloadState == DownloadState.queued;
+
     return ExpansionTile(
       tilePadding: const EdgeInsets.fromLTRB(16.0, 0.0, 8.0, 0.0),
       key: Key('PT${widget.episode.guid}'),
@@ -126,8 +113,7 @@ class _ExpandableEpisodeTileState extends State<ExpandableEpisodeTile> {
         opacity: widget.episode.played ? 0.5 : 1.0,
         child: EpisodeTransportControls(
           episode: widget.episode,
-          download: widget.download,
-          play: widget.play,
+          queued: widget.queued,
         ),
       ),
       leading: ExcludeSemantics(
@@ -197,88 +183,28 @@ class _ExpandableEpisodeTileState extends State<ExpandableEpisodeTile> {
                 child: TextButton(
                   style: TextButton.styleFrom(
                     padding: EdgeInsets.zero,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4.0)),
-                  ),
-                  onPressed: widget.episode.downloaded
-                      ? () {
-                          showPlatformDialog<void>(
-                            context: context,
-                            useRootNavigator: false,
-                            builder: (_) => BasicDialogAlert(
-                              title: Text(
-                                L.of(context)!.delete_episode_title,
-                              ),
-                              content: Text(L.of(context)!.delete_episode_confirmation),
-                              actions: <Widget>[
-                                BasicDialogAction(
-                                  title: ActionText(
-                                    L.of(context)!.cancel_button_label,
-                                  ),
-                                  onPressed: () {
-                                    Navigator.pop(context);
-                                  },
-                                ),
-                                BasicDialogAction(
-                                  title: ActionText(
-                                    L.of(context)!.delete_button_label,
-                                  ),
-                                  iosIsDefaultAction: true,
-                                  iosIsDestructiveAction: true,
-                                  onPressed: () {
-                                    episodeBloc.deleteDownload(widget.episode);
-                                    Navigator.pop(context);
-                                  },
-                                ),
-                              ],
-                            ),
-                          );
-                        }
-                      : null,
-                  child: Column(
-                    children: <Widget>[
-                      Icon(
-                        Icons.delete_outline,
-                        semanticLabel: L.of(context)!.delete_episode_button_label,
-                        size: 22,
-                      ),
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 2.0),
-                      ),
-                      ExcludeSemantics(
-                        child: Text(
-                          L.of(context)!.delete_label,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.normal,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              Expanded(
-                child: TextButton(
-                  style: TextButton.styleFrom(
-                    padding: EdgeInsets.zero,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(0.0)),
                   ),
                   onPressed: widget.playing
                       ? null
                       : () {
-                          if (widget.queued) {
+                          if (isQueued) {
                             queueBloc.queueEvent(QueueRemoveEvent(episode: widget.episode));
                           } else {
-                            queueBloc.queueEvent(QueueAddEvent(episode: widget.episode));
+                            queueWithMobileDataCheck(
+                              context: context,
+                              queueBloc: queueBloc,
+                              event: QueueAddEvent(episode: widget.episode),
+                              alreadyDownloaded: widget.episode.downloaded,
+                            );
                           }
                         },
                   child: Column(
                     children: <Widget>[
                       Icon(
-                        widget.queued ? Icons.playlist_add_check_outlined : Icons.playlist_add_outlined,
-                        semanticLabel: widget.queued
-                            ? L.of(context)!.semantics_remove_from_queue
-                            : L.of(context)!.semantics_add_to_queue,
+                        isQueued ? Icons.playlist_add_check_outlined : Icons.playlist_add_outlined,
+                        semanticLabel:
+                            isQueued ? L.of(context)!.semantics_remove_from_queue : L.of(context)!.semantics_add_to_queue,
                         size: 22,
                       ),
                       const Padding(
@@ -286,7 +212,7 @@ class _ExpandableEpisodeTileState extends State<ExpandableEpisodeTile> {
                       ),
                       ExcludeSemantics(
                         child: Text(
-                          widget.queued ? L.of(context)!.queue_remove_label : L.of(context)!.queue_add_label,
+                          isQueued ? L.of(context)!.queue_remove_label : L.of(context)!.queue_add_label,
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                             fontWeight: FontWeight.normal,
@@ -386,16 +312,10 @@ class _ExpandableEpisodeTileState extends State<ExpandableEpisodeTile> {
 /// When the tile is tapped, an iOS menu will appear with the relevant options.
 class _CupertinoAccessibleEpisodeTile extends StatefulWidget {
   final Episode episode;
-  final bool download;
-  final bool play;
-  final bool playing;
   final bool queued;
 
   const _CupertinoAccessibleEpisodeTile({
     required this.episode,
-    required this.download,
-    required this.play,
-    this.playing = false,
     this.queued = false,
   });
 
@@ -412,9 +332,12 @@ class _CupertinoAccessibleEpisodeTileState extends State<_CupertinoAccessibleEpi
     final textTheme = Theme.of(context).textTheme;
     final audioBloc = Provider.of<AudioBloc>(context, listen: false);
     final episodeBloc = Provider.of<EpisodeBloc>(context);
-    final podcastBloc = Provider.of<PodcastBloc>(context);
     final queueBloc = Provider.of<QueueBloc>(context);
     final settings = Provider.of<SettingsBloc>(context, listen: false).currentSettings;
+    final isQueued = widget.queued ||
+        widget.episode.downloaded ||
+        widget.episode.downloadState == DownloadState.downloading ||
+        widget.episode.downloadState == DownloadState.queued;
 
     return StreamBuilder<_PlayerControlState>(
         stream: Rx.combineLatest2(audioBloc.playingState!, audioBloc.nowPlaying!,
@@ -426,8 +349,9 @@ class _CupertinoAccessibleEpisodeTileState extends State<_CupertinoAccessibleEpi
 
           final audioState = snapshot.data!.audioState;
           final nowPlaying = snapshot.data!.episode;
-          final currentlyPlaying = nowPlaying?.guid == widget.episode.guid && audioState == AudioState.playing;
-          final currentlyPaused = nowPlaying?.guid == widget.episode.guid && audioState == AudioState.pausing;
+          final isNowPlaying = nowPlaying?.guid == widget.episode.guid;
+          final currentlyPlaying = isNowPlaying && audioState == AudioState.playing;
+          final currentlyPaused = isNowPlaying && audioState == AudioState.pausing;
 
           return Semantics(
             button: true,
@@ -471,9 +395,10 @@ class _CupertinoAccessibleEpisodeTileState extends State<_CupertinoAccessibleEpi
                 ),
               ),
               onTap: () {
+                final parentContext = context;
                 showCupertinoModalPopup<void>(
-                  context: context,
-                  builder: (BuildContext context) {
+                  context: parentContext,
+                  builder: (BuildContext sheetContext) {
                     return CupertinoActionSheet(
                       actions: <Widget>[
                         if (currentlyPlaying)
@@ -481,100 +406,79 @@ class _CupertinoAccessibleEpisodeTileState extends State<_CupertinoAccessibleEpi
                             isDefaultAction: true,
                             onPressed: () {
                               audioBloc.transitionState(TransitionState.pause);
-                              Navigator.pop(context, 'Cancel');
+                              Navigator.pop(sheetContext, 'Cancel');
                             },
-                            child: Text(L.of(context)!.pause_button_label),
+                            child: Text(L.of(sheetContext)!.pause_button_label),
                           ),
                         if (currentlyPaused)
                           CupertinoActionSheetAction(
                             isDefaultAction: true,
                             onPressed: () {
                               audioBloc.transitionState(TransitionState.play);
-                              Navigator.pop(context, 'Cancel');
+                              Navigator.pop(sheetContext, 'Cancel');
                             },
-                            child: Text(L.of(context)!.resume_button_label),
+                            child: Text(L.of(sheetContext)!.resume_button_label),
                           ),
                         if (!currentlyPlaying && !currentlyPaused)
                           CupertinoActionSheetAction(
                             isDefaultAction: true,
                             onPressed: () {
                               audioBloc.play(widget.episode);
-                              Navigator.pop(context, 'Cancel');
-                              optionalShowNowPlaying(context, settings);
+                              Navigator.pop(sheetContext, 'Cancel');
+                              optionalShowNowPlaying(parentContext, settings);
                             },
                             child: widget.episode.downloaded
-                                ? Text(L.of(context)!.play_download_button_label)
-                                : Text(L.of(context)!.play_button_label),
+                                ? Text(L.of(sheetContext)!.play_download_button_label)
+                                : Text(L.of(sheetContext)!.play_button_label),
                           ),
-                        if (widget.episode.downloadState == DownloadState.queued ||
-                            widget.episode.downloadState == DownloadState.downloading)
+                        if (!isNowPlaying && !isQueued)
                           CupertinoActionSheetAction(
                             isDefaultAction: false,
                             onPressed: () {
-                              episodeBloc.deleteDownload(widget.episode);
-                              Navigator.pop(context, 'Cancel');
+                              Navigator.pop(sheetContext, 'Cancel');
+                              queueWithMobileDataCheck(
+                                context: parentContext,
+                                queueBloc: queueBloc,
+                                event: QueueAddEvent(episode: widget.episode),
+                                alreadyDownloaded: widget.episode.downloaded,
+                              );
                             },
-                            child: Text(L.of(context)!.cancel_download_button_label),
+                            child: Text(L.of(sheetContext)!.semantics_add_to_queue),
                           ),
-                        if (widget.episode.downloadState != DownloadState.downloading)
-                          CupertinoActionSheetAction(
-                            isDefaultAction: false,
-                            onPressed: () {
-                              if (widget.episode.downloaded) {
-                                episodeBloc.deleteDownload(widget.episode);
-                                Navigator.pop(context, 'Cancel');
-                              } else {
-                                podcastBloc.downloadEpisode(widget.episode);
-                                Navigator.pop(context, 'Cancel');
-                              }
-                            },
-                            child: widget.episode.downloaded
-                                ? Text(L.of(context)!.delete_episode_button_label)
-                                : Text(L.of(context)!.download_episode_button_label),
-                          ),
-                        if (!currentlyPlaying && !widget.queued)
-                          CupertinoActionSheetAction(
-                            isDefaultAction: false,
-                            onPressed: () {
-                              queueBloc.queueEvent(QueueAddEvent(episode: widget.episode));
-                              Navigator.pop(context, 'Cancel');
-                            },
-                            child: Text(L.of(context)!.semantics_add_to_queue),
-                          ),
-                        if (!currentlyPlaying && widget.queued)
+                        if (!isNowPlaying && isQueued)
                           CupertinoActionSheetAction(
                             isDefaultAction: false,
                             onPressed: () {
                               queueBloc.queueEvent(QueueRemoveEvent(episode: widget.episode));
-                              Navigator.pop(context, 'Cancel');
+                              Navigator.pop(sheetContext, 'Cancel');
                             },
-                            child: Text(L.of(context)!.semantics_remove_from_queue),
+                            child: Text(L.of(sheetContext)!.semantics_remove_from_queue),
                           ),
                         if (widget.episode.played)
                           CupertinoActionSheetAction(
                             isDefaultAction: false,
                             onPressed: () {
                               episodeBloc.togglePlayed(widget.episode);
-                              Navigator.pop(context, 'Cancel');
+                              Navigator.pop(sheetContext, 'Cancel');
                             },
-                            child: Text(L.of(context)!.semantics_mark_episode_unplayed),
+                            child: Text(L.of(sheetContext)!.semantics_mark_episode_unplayed),
                           ),
                         if (!widget.episode.played)
                           CupertinoActionSheetAction(
                             isDefaultAction: false,
                             onPressed: () {
                               episodeBloc.togglePlayed(widget.episode);
-                              Navigator.pop(context, 'Cancel');
+                              Navigator.pop(sheetContext, 'Cancel');
                             },
-                            child: Text(L.of(context)!.semantics_mark_episode_played),
+                            child: Text(L.of(sheetContext)!.semantics_mark_episode_played),
                           ),
                         CupertinoActionSheetAction(
                           isDefaultAction: false,
                           onPressed: () {
-                            Navigator.pop(context, 'Cancel');
+                            Navigator.pop(sheetContext, 'Cancel');
                             showModalBottomSheet<void>(
-                                context: context,
-                                barrierLabel: L.of(context)!.scrim_episode_details_selector,
+                                context: parentContext,
+                                barrierLabel: L.of(parentContext)!.scrim_episode_details_selector,
                                 backgroundColor: theme.bottomAppBarTheme.color,
                                 isScrollControlled: true,
                                 shape: const RoundedRectangleBorder(
@@ -589,15 +493,15 @@ class _CupertinoAccessibleEpisodeTileState extends State<_CupertinoAccessibleEpi
                                   );
                                 });
                           },
-                          child: Text(L.of(context)!.episode_details_button_label),
+                          child: Text(L.of(sheetContext)!.episode_details_button_label),
                         ),
                       ],
                       cancelButton: CupertinoActionSheetAction(
                         isDefaultAction: false,
                         onPressed: () {
-                          Navigator.pop(context, 'Close');
+                          Navigator.pop(sheetContext, 'Close');
                         },
-                        child: Text(L.of(context)!.close_button_label),
+                        child: Text(L.of(sheetContext)!.close_button_label),
                       ),
                     );
                   },
@@ -629,16 +533,10 @@ class _CupertinoAccessibleEpisodeTileState extends State<_CupertinoAccessibleEpi
 /// options.
 class _AndroidAccessibleEpisodeTile extends StatefulWidget {
   final Episode episode;
-  final bool download;
-  final bool play;
-  final bool playing;
   final bool queued;
 
   const _AndroidAccessibleEpisodeTile({
     required this.episode,
-    required this.download,
-    required this.play,
-    this.playing = false,
     this.queued = false,
   });
 
@@ -655,9 +553,12 @@ class _AndroidAccessibleEpisodeTileState extends State<_AndroidAccessibleEpisode
     final textTheme = Theme.of(context).textTheme;
     final audioBloc = Provider.of<AudioBloc>(context, listen: false);
     final episodeBloc = Provider.of<EpisodeBloc>(context);
-    final podcastBloc = Provider.of<PodcastBloc>(context);
     final queueBloc = Provider.of<QueueBloc>(context);
     final settings = Provider.of<SettingsBloc>(context, listen: false).currentSettings;
+    final isQueued = widget.queued ||
+        widget.episode.downloaded ||
+        widget.episode.downloadState == DownloadState.downloading ||
+        widget.episode.downloadState == DownloadState.queued;
 
     return StreamBuilder<_PlayerControlState>(
         stream: Rx.combineLatest2(audioBloc.playingState!, audioBloc.nowPlaying!,
@@ -669,119 +570,98 @@ class _AndroidAccessibleEpisodeTileState extends State<_AndroidAccessibleEpisode
 
           final audioState = snapshot.data!.audioState;
           final nowPlaying = snapshot.data!.episode;
-          final currentlyPlaying = nowPlaying?.guid == widget.episode.guid && audioState == AudioState.playing;
-          final currentlyPaused = nowPlaying?.guid == widget.episode.guid && audioState == AudioState.pausing;
+          final isNowPlaying = nowPlaying?.guid == widget.episode.guid;
+          final currentlyPlaying = isNowPlaying && audioState == AudioState.playing;
+          final currentlyPaused = isNowPlaying && audioState == AudioState.pausing;
 
           return ListTile(
             key: Key('PT${widget.episode.guid}'),
             onTap: () {
+              final parentContext = context;
               showDialog(
-                context: context,
-                builder: (BuildContext context) {
+                context: parentContext,
+                builder: (BuildContext dialogContext) {
                   return Semantics(
                     header: true,
                     child: SimpleDialog(
-                      title: Text(L.of(context)!.label_episode_actions),
+                      title: Text(L.of(dialogContext)!.label_episode_actions),
                       children: <Widget>[
                         if (currentlyPlaying)
                           SimpleDialogOption(
                             onPressed: () {
                               audioBloc.transitionState(TransitionState.pause);
-                              Navigator.pop(context, '');
+                              Navigator.pop(dialogContext, '');
                             },
                             padding: const EdgeInsets.symmetric(vertical: 16.0, horizontal: 24.0),
-                            child: Text(L.of(context)!.pause_button_label),
+                            child: Text(L.of(dialogContext)!.pause_button_label),
                           ),
                         if (currentlyPaused)
                           SimpleDialogOption(
                             onPressed: () {
                               audioBloc.transitionState(TransitionState.play);
-                              Navigator.pop(context, '');
+                              Navigator.pop(dialogContext, '');
                             },
                             padding: const EdgeInsets.symmetric(vertical: 16.0, horizontal: 24.0),
-                            child: Text(L.of(context)!.resume_button_label),
+                            child: Text(L.of(dialogContext)!.resume_button_label),
                           ),
                         if (!currentlyPlaying && !currentlyPaused)
                           SimpleDialogOption(
                             onPressed: () {
                               audioBloc.play(widget.episode);
-                              Navigator.pop(context, 'Cancel');
-                              optionalShowNowPlaying(context, settings);
+                              Navigator.pop(dialogContext, 'Cancel');
+                              optionalShowNowPlaying(parentContext, settings);
                             },
                             child: widget.episode.downloaded
-                                ? Text(L.of(context)!.play_download_button_label)
-                                : Text(L.of(context)!.play_button_label),
+                                ? Text(L.of(dialogContext)!.play_download_button_label)
+                                : Text(L.of(dialogContext)!.play_button_label),
                           ),
-                        if (widget.episode.downloadState == DownloadState.queued ||
-                            widget.episode.downloadState == DownloadState.downloading)
+                        if (!isNowPlaying && !isQueued)
                           SimpleDialogOption(
                             onPressed: () {
-                              episodeBloc.deleteDownload(widget.episode);
-                              Navigator.pop(context, '');
+                              Navigator.pop(dialogContext, '');
+                              queueWithMobileDataCheck(
+                                context: parentContext,
+                                queueBloc: queueBloc,
+                                event: QueueAddEvent(episode: widget.episode),
+                                alreadyDownloaded: widget.episode.downloaded,
+                              );
                             },
                             padding: const EdgeInsets.symmetric(vertical: 16.0, horizontal: 24.0),
-                            child: Text(L.of(context)!.cancel_download_button_label),
+                            child: Text(L.of(dialogContext)!.semantics_add_to_queue),
                           ),
-                        if (widget.episode.downloadState != DownloadState.downloading && widget.episode.downloaded)
-                          SimpleDialogOption(
-                            onPressed: () {
-                              episodeBloc.deleteDownload(widget.episode);
-                              Navigator.pop(context, '');
-                            },
-                            padding: const EdgeInsets.symmetric(vertical: 16.0, horizontal: 24.0),
-                            child: Text(L.of(context)!.delete_episode_button_label),
-                          ),
-                        if (widget.episode.downloadState != DownloadState.downloading && !widget.episode.downloaded)
-                          SimpleDialogOption(
-                            onPressed: () {
-                              podcastBloc.downloadEpisode(widget.episode);
-                              Navigator.pop(context, '');
-                            },
-                            padding: const EdgeInsets.symmetric(vertical: 16.0, horizontal: 24.0),
-                            child: Text(L.of(context)!.download_episode_button_label),
-                          ),
-                        if (!currentlyPlaying && !widget.queued)
-                          SimpleDialogOption(
-                            onPressed: () {
-                              queueBloc.queueEvent(QueueAddEvent(episode: widget.episode));
-                              Navigator.pop(context, '');
-                            },
-                            padding: const EdgeInsets.symmetric(vertical: 16.0, horizontal: 24.0),
-                            child: Text(L.of(context)!.semantics_add_to_queue),
-                          ),
-                        if (!currentlyPlaying && widget.queued)
+                        if (!isNowPlaying && isQueued)
                           SimpleDialogOption(
                             onPressed: () {
                               queueBloc.queueEvent(QueueRemoveEvent(episode: widget.episode));
-                              Navigator.pop(context, '');
+                              Navigator.pop(dialogContext, '');
                             },
                             padding: const EdgeInsets.symmetric(vertical: 16.0, horizontal: 24.0),
-                            child: Text(L.of(context)!.semantics_remove_from_queue),
+                            child: Text(L.of(dialogContext)!.semantics_remove_from_queue),
                           ),
                         if (widget.episode.played)
                           SimpleDialogOption(
                             onPressed: () {
                               episodeBloc.togglePlayed(widget.episode);
-                              Navigator.pop(context, '');
+                              Navigator.pop(dialogContext, '');
                             },
                             padding: const EdgeInsets.symmetric(vertical: 16.0, horizontal: 24.0),
-                            child: Text(L.of(context)!.semantics_mark_episode_unplayed),
+                            child: Text(L.of(dialogContext)!.semantics_mark_episode_unplayed),
                           ),
                         if (!widget.episode.played)
                           SimpleDialogOption(
                             onPressed: () {
                               episodeBloc.togglePlayed(widget.episode);
-                              Navigator.pop(context, '');
+                              Navigator.pop(dialogContext, '');
                             },
                             padding: const EdgeInsets.symmetric(vertical: 16.0, horizontal: 24.0),
-                            child: Text(L.of(context)!.semantics_mark_episode_played),
+                            child: Text(L.of(dialogContext)!.semantics_mark_episode_played),
                           ),
                         SimpleDialogOption(
                           onPressed: () {
-                            Navigator.pop(context, '');
+                            Navigator.pop(dialogContext, '');
                             showModalBottomSheet<void>(
-                                context: context,
-                                barrierLabel: L.of(context)!.scrim_episode_details_selector,
+                                context: parentContext,
+                                barrierLabel: L.of(parentContext)!.scrim_episode_details_selector,
                                 backgroundColor: theme.bottomAppBarTheme.color,
                                 isScrollControlled: true,
                                 shape: const RoundedRectangleBorder(
@@ -797,17 +677,16 @@ class _AndroidAccessibleEpisodeTileState extends State<_AndroidAccessibleEpisode
                                 });
                           },
                           padding: const EdgeInsets.symmetric(vertical: 16.0, horizontal: 24.0),
-                          child: Text(L.of(context)!.episode_details_button_label),
+                          child: Text(L.of(dialogContext)!.episode_details_button_label),
                         ),
                         SimpleDialogOption(
                           padding: const EdgeInsets.symmetric(vertical: 16.0, horizontal: 24.0),
-                          // child: Text(L.of(context)!.close_button_label),
                           child: Align(
                             alignment: Alignment.centerRight,
                             child: TextButton(
-                              child: ActionText(L.of(context)!.close_button_label),
+                              child: ActionText(L.of(dialogContext)!.close_button_label),
                               onPressed: () {
-                                Navigator.pop(context, '');
+                                Navigator.pop(dialogContext, '');
                               },
                             ),
                           ),
@@ -877,42 +756,34 @@ class _AndroidAccessibleEpisodeTileState extends State<_AndroidAccessibleEpisode
 
 class EpisodeTransportControls extends StatelessWidget {
   final Episode episode;
-  final bool download;
-  final bool play;
+  final bool queued;
 
   const EpisodeTransportControls({
     super.key,
     required this.episode,
-    required this.download,
-    required this.play,
+    this.queued = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final buttons = <Widget>[];
-
-    if (download) {
-      buttons.add(Semantics(
-        container: true,
-        child: DownloadControl(
-          episode: episode,
-        ),
-      ));
-    }
-
-    if (play) {
-      buttons.add(Semantics(
-        container: true,
-        child: PlayControl(
-          episode: episode,
-        ),
-      ));
-    }
-
     return SizedBox(
-      width: (buttons.length * 48.0),
+      width: 96.0,
       child: Row(
-        children: <Widget>[...buttons],
+        children: <Widget>[
+          Semantics(
+            container: true,
+            child: QueueControl(
+              episode: episode,
+              queued: queued,
+            ),
+          ),
+          Semantics(
+            container: true,
+            child: PlayControl(
+              episode: episode,
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -3,27 +3,81 @@
 // found in the LICENSE file.
 
 import 'package:anytime/bloc/podcast/audio_bloc.dart';
-import 'package:anytime/bloc/podcast/episode_bloc.dart';
-import 'package:anytime/bloc/podcast/podcast_bloc.dart';
+import 'package:anytime/bloc/podcast/queue_bloc.dart';
 import 'package:anytime/bloc/settings/settings_bloc.dart';
 import 'package:anytime/entities/app_settings.dart';
 import 'package:anytime/entities/downloadable.dart';
 import 'package:anytime/entities/episode.dart';
 import 'package:anytime/l10n/L.dart';
 import 'package:anytime/services/audio/audio_player_service.dart';
+import 'package:anytime/state/queue_event_state.dart';
 import 'package:anytime/ui/podcast/now_playing.dart';
 import 'package:anytime/ui/widgets/action_text.dart';
 import 'package:anytime/ui/widgets/download_button.dart';
 import 'package:anytime/ui/widgets/play_pause_button.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_dialogs/flutter_dialogs.dart';
 import 'package:provider/provider.dart';
 import 'package:rxdart/rxdart.dart';
 
+/// Enqueues [event] on [queueBloc], prompting for confirmation first when on
+/// mobile data without Wi-Fi or Ethernet unless [alreadyDownloaded] is true.
+Future<void> queueWithMobileDataCheck({
+  required BuildContext context,
+  required QueueBloc queueBloc,
+  required QueueEvent event,
+  bool alreadyDownloaded = false,
+}) async {
+  if (alreadyDownloaded) {
+    queueBloc.queueEvent(event);
+    return;
+  }
+
+  final results = await Connectivity().checkConnectivity();
+  final onMobileOnly = results.contains(ConnectivityResult.mobile) &&
+      !results.contains(ConnectivityResult.wifi) &&
+      !results.contains(ConnectivityResult.ethernet);
+
+  if (!onMobileOnly) {
+    queueBloc.queueEvent(event);
+    return;
+  }
+
+  if (!context.mounted) {
+    return;
+  }
+
+  await showPlatformDialog<void>(
+    context: context,
+    useRootNavigator: false,
+    builder: (dialogContext) => BasicDialogAlert(
+      title: const Text('Download on mobile data?'),
+      content: const Text('You are not connected to Wi-Fi. Add to queue and download using mobile data?'),
+      actions: <Widget>[
+        BasicDialogAction(
+          title: ActionText(L.of(dialogContext)!.cancel_button_label),
+          onPressed: () {
+            Navigator.pop(dialogContext);
+          },
+        ),
+        BasicDialogAction(
+          title: ActionText(L.of(dialogContext)!.continue_button_label),
+          iosIsDefaultAction: true,
+          onPressed: () {
+            queueBloc.queueEvent(event);
+            Navigator.pop(dialogContext);
+          },
+        ),
+      ],
+    ),
+  );
+}
+
 /// Handles the state of the episode transport controls.
 ///
-/// This currently consists of the [PlayControl] and [DownloadControl]
-/// to handle the play/pause and download control state respectively.
+/// This consists of [PlayControl] and [QueueControl] to handle play/pause
+/// and unified queue/download state respectively.
 class PlayControl extends StatelessWidget {
   final Episode episode;
 
@@ -48,92 +102,62 @@ class PlayControl extends StatelessWidget {
               final audioState = snapshot.data!.audioState;
               final nowPlaying = snapshot.data!.episode;
 
-              if (episode.downloadState != DownloadState.downloading && episode.downloadState != DownloadState.queued) {
-                // If this episode is the one we are playing, allow the user
-                // to toggle between play and pause.
-                if (snapshot.hasData && nowPlaying?.guid == episode.guid) {
-                  if (audioState == AudioState.playing) {
-                    return InkWell(
-                      onTap: () {
-                        audioBloc.transitionState(TransitionState.pause);
-                      },
-                      child: PlayPauseButton(
-                        title: episode.title!,
-                        label: L.of(context)!.pause_button_label,
-                        icon: Icons.pause,
-                      ),
-                    );
-                  } else if (audioState == AudioState.buffering) {
-                    return PlayPauseBusyButton(
+              if (nowPlaying?.guid == episode.guid) {
+                if (audioState == AudioState.playing) {
+                  return InkWell(
+                    onTap: () {
+                      audioBloc.transitionState(TransitionState.pause);
+                    },
+                    child: PlayPauseButton(
                       title: episode.title!,
                       label: L.of(context)!.pause_button_label,
                       icon: Icons.pause,
-                    );
-                  } else if (audioState == AudioState.pausing) {
-                    return InkWell(
-                      onTap: () {
-                        audioBloc.transitionState(TransitionState.play);
-                        optionalShowNowPlaying(context, settings);
-                      },
-                      child: PlayPauseButton(
-                        title: episode.title!,
-                        label: L.of(context)!.play_button_label,
-                        icon: Icons.play_arrow,
-                      ),
-                    );
-                  }
+                    ),
+                  );
+                } else if (audioState == AudioState.buffering) {
+                  return PlayPauseBusyButton(
+                    title: episode.title!,
+                    label: L.of(context)!.pause_button_label,
+                    icon: Icons.pause,
+                  );
+                } else if (audioState == AudioState.pausing) {
+                  return InkWell(
+                    onTap: () {
+                      audioBloc.transitionState(TransitionState.play);
+                      optionalShowNowPlaying(context, settings);
+                    },
+                    child: PlayPauseButton(
+                      title: episode.title!,
+                      label: L.of(context)!.play_button_label,
+                      icon: Icons.play_arrow,
+                    ),
+                  );
                 }
+              }
 
-                // If this episode is not the one we are playing, allow the
-                // user to start playing this episode.
-                return InkWell(
-                  onTap: () {
-                    audioBloc.play(episode);
-                    optionalShowNowPlaying(context, settings);
-                  },
-                  child: PlayPauseButton(
-                    title: episode.title!,
-                    label: L.of(context)!.play_button_label,
-                    icon: Icons.play_arrow,
-                  ),
-                );
-              } else {
-                // We are currently downloading this episode. Do not allow
-                // the user to play it until the download is complete.
-                return Opacity(
-                  opacity: 0.2,
-                  child: PlayPauseButton(
-                    title: episode.title!,
-                    label: L.of(context)!.play_button_label,
-                    icon: Icons.play_arrow,
-                  ),
-                );
-              }
+              return InkWell(
+                onTap: () {
+                  audioBloc.play(episode);
+                  optionalShowNowPlaying(context, settings);
+                },
+                child: PlayPauseButton(
+                  title: episode.title!,
+                  label: L.of(context)!.play_button_label,
+                  icon: Icons.play_arrow,
+                ),
+              );
             } else {
-              // We have no playing information at the moment. Show a play button
-              // until the stream wakes up.
-              if (episode.downloadState != DownloadState.downloading) {
-                return InkWell(
-                  onTap: () {
-                    audioBloc.play(episode);
-                    optionalShowNowPlaying(context, settings);
-                  },
-                  child: PlayPauseButton(
-                    title: episode.title!,
-                    label: L.of(context)!.play_button_label,
-                    icon: Icons.play_arrow,
-                  ),
-                );
-              } else {
-                return Opacity(
-                  opacity: 0.2,
-                  child: PlayPauseButton(
-                    title: episode.title!,
-                    label: L.of(context)!.play_button_label,
-                    icon: Icons.play_arrow,
-                  ),
-                );
-              }
+              return InkWell(
+                onTap: () {
+                  audioBloc.play(episode);
+                  optionalShowNowPlaying(context, settings);
+                },
+                child: PlayPauseButton(
+                  title: episode.title!,
+                  label: L.of(context)!.play_button_label,
+                  icon: Icons.play_arrow,
+                ),
+              );
             }
           }),
     );
@@ -155,18 +179,20 @@ class PlayControl extends StatelessWidget {
   }
 }
 
-class DownloadControl extends StatelessWidget {
+class QueueControl extends StatelessWidget {
   final Episode episode;
+  final bool queued;
 
-  const DownloadControl({
+  const QueueControl({
     super.key,
     required this.episode,
+    this.queued = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final audioBloc = Provider.of<AudioBloc>(context);
-    final podcastBloc = Provider.of<PodcastBloc>(context);
+    final queueBloc = Provider.of<QueueBloc>(context, listen: false);
 
     return SizedBox(
       height: 48.0,
@@ -175,107 +201,54 @@ class DownloadControl extends StatelessWidget {
           stream: Rx.combineLatest2(audioBloc.playingState!, audioBloc.nowPlaying!,
               (AudioState audioState, Episode? episode) => _PlayerControlState(audioState, episode)),
           builder: (context, snapshot) {
-            if (snapshot.hasData) {
-              final audioState = snapshot.data!.audioState;
-              final nowPlaying = snapshot.data!.episode;
+            final isNowPlaying = snapshot.hasData && snapshot.data!.episode?.guid == episode.guid;
 
-              if (nowPlaying?.guid == episode.guid &&
-                  (audioState == AudioState.playing || audioState == AudioState.buffering)) {
-                if (episode.downloadState != DownloadState.downloaded) {
-                  return Opacity(
-                    opacity: 0.2,
-                    child: DownloadButton(
-                      onPressed: () {},
-                      title: episode.title!,
-                      icon: Icons.save_alt,
-                      percent: 0,
-                      label: L.of(context)!.download_episode_button_label,
-                    ),
-                  );
-                } else {
-                  return Opacity(
-                    opacity: 0.2,
-                    child: DownloadButton(
-                      onPressed: () {},
-                      title: episode.title!,
-                      icon: Icons.check,
-                      percent: 0,
-                      label: L.of(context)!.download_episode_button_label,
-                    ),
-                  );
-                }
-              }
+            if (isNowPlaying) {
+              return Opacity(
+                opacity: 0.2,
+                child: DownloadButton(
+                  onPressed: () {},
+                  title: episode.title!,
+                  icon: episode.downloaded ? Icons.playlist_add_check : Icons.playlist_add,
+                  percent: 0,
+                  label: L.of(context)!.semantics_add_to_queue,
+                ),
+              );
             }
 
-            if (episode.downloadState == DownloadState.downloaded) {
+            if (episode.downloadState == DownloadState.queued || episode.downloadState == DownloadState.downloading) {
               return DownloadButton(
-                onPressed: () {},
-                title: episode.title!,
-                icon: Icons.check,
-                percent: 0,
-                label: L.of(context)!.download_episode_button_label,
-              );
-            } else if (episode.downloadState == DownloadState.queued) {
-              return DownloadButton(
-                onPressed: () => _showCancelDialog(context),
+                onPressed: () => queueBloc.queueEvent(QueueRemoveEvent(episode: episode)),
                 title: episode.title!,
                 icon: Icons.timer_outlined,
-                percent: 0,
-                label: L.of(context)!.download_episode_button_label,
+                percent: episode.downloadPercentage ?? 0,
+                label: L.of(context)!.semantics_remove_from_queue,
               );
-            } else if (episode.downloadState == DownloadState.downloading) {
+            }
+
+            if (queued || episode.downloaded) {
               return DownloadButton(
-                onPressed: () => _showCancelDialog(context),
+                onPressed: () => queueBloc.queueEvent(QueueRemoveEvent(episode: episode)),
                 title: episode.title!,
-                icon: Icons.timer_outlined,
-                percent: episode.downloadPercentage!,
-                label: L.of(context)!.download_episode_button_label,
+                icon: Icons.playlist_add_check,
+                percent: 0,
+                label: L.of(context)!.semantics_remove_from_queue,
               );
             }
 
             return DownloadButton(
-              onPressed: () => podcastBloc.downloadEpisode(episode),
+              onPressed: () => queueWithMobileDataCheck(
+                context: context,
+                queueBloc: queueBloc,
+                event: QueueAddEvent(episode: episode),
+                alreadyDownloaded: episode.downloaded,
+              ),
               title: episode.title!,
-              icon: Icons.save_alt,
+              icon: Icons.playlist_add,
               percent: 0,
-              label: L.of(context)!.download_episode_button_label,
+              label: L.of(context)!.semantics_add_to_queue,
             );
           }),
-    );
-  }
-
-  Future<void> _showCancelDialog(BuildContext context) {
-    final episodeBloc = Provider.of<EpisodeBloc>(context, listen: false);
-
-    return showPlatformDialog<void>(
-      context: context,
-      useRootNavigator: false,
-      builder: (_) => BasicDialogAlert(
-        title: Text(
-          L.of(context)!.stop_download_title,
-        ),
-        content: Text(L.of(context)!.stop_download_confirmation),
-        actions: <Widget>[
-          BasicDialogAction(
-            title: ActionText(
-              L.of(context)!.continue_button_label,
-            ),
-            onPressed: () {
-              Navigator.pop(context);
-            },
-          ),
-          BasicDialogAction(
-            title: ActionText(
-              L.of(context)!.stop_download_button_label,
-            ),
-            iosIsDefaultAction: true,
-            onPressed: () {
-              episodeBloc.deleteDownload(episode);
-              Navigator.pop(context);
-            },
-          ),
-        ],
-      ),
     );
   }
 }

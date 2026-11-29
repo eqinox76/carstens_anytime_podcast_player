@@ -3,19 +3,16 @@
 // found in the LICENSE file.
 
 import 'package:anytime/bloc/bloc.dart';
-import 'package:anytime/entities/downloadable.dart';
 import 'package:anytime/entities/episode.dart';
 import 'package:anytime/entities/feed.dart';
 import 'package:anytime/entities/podcast.dart';
 import 'package:anytime/services/audio/audio_player_service.dart';
 import 'package:anytime/services/download/download_service.dart';
-import 'package:anytime/services/download/mobile_download_service.dart';
 import 'package:anytime/services/notifications/notification_service.dart';
 import 'package:anytime/services/podcast/podcast_service.dart';
 import 'package:anytime/services/settings/settings_service.dart';
 import 'package:anytime/state/bloc_state.dart';
 import 'package:anytime/state/library_state.dart';
-import 'package:collection/collection.dart' show IterableExtension;
 import 'package:logging/logging.dart';
 import 'package:rxdart/rxdart.dart';
 
@@ -43,8 +40,8 @@ enum PodcastEvent {
 /// This BLoC provides access to the details of a given Podcast.
 ///
 /// It takes a feed URL and creates a [Podcast] instance. There are several listeners that
-/// handle actions on a podcast such as requesting an episode download, following/unfollowing
-/// a podcast and marking/un-marking all episodes as played.
+/// handle actions on a podcast such as following/unfollowing a podcast and
+/// marking/un-marking all episodes as played.
 class PodcastBloc extends Bloc {
   final _log = Logger('PodcastBloc');
   final PodcastService podcastService;
@@ -53,9 +50,6 @@ class PodcastBloc extends Bloc {
   final SettingsService settingsService;
   final NotificationService notificationService;
   final BehaviorSubject<Feed> _podcastFeed = BehaviorSubject<Feed>(sync: true);
-
-  /// Add to sink to start an Episode download
-  final PublishSubject<Episode?> _downloadEpisode = PublishSubject<Episode?>();
 
   /// Listen to this subject's stream to obtain list of current subscriptions.
   late PublishSubject<List<Podcast>> _subscriptions;
@@ -104,12 +98,6 @@ class PodcastBloc extends Bloc {
     /// When we receive a load podcast request, send back a BlocState.
     _listenPodcastLoad();
 
-    /// Listen to an Episode download request
-    _listenDownloadRequest();
-
-    /// Listen to active downloads
-    _listenDownloads();
-
     /// Listen to episode change events sent by the [Repository]
     _listenEpisodeRepositoryEvents();
 
@@ -146,13 +134,11 @@ class PodcastBloc extends Bloc {
   @override
   void dispose() {
     _podcastFeed.close();
-    _downloadEpisode.close();
     _subscriptions.close();
     _podcastStream.close();
     _episodesStream.close();
     _podcastEvent.close();
     _autoDownloadCount.close();
-    MobileDownloadService.downloadProgress.close();
     downloadService.dispose();
     super.dispose();
   }
@@ -302,57 +288,6 @@ class PodcastBloc extends Bloc {
     }
   }
 
-  /// Sets up a listener to handle requests to download an episode.
-  void _listenDownloadRequest() {
-    _downloadEpisode.listen((Episode? e) async {
-      _log.fine('Received download request for ${e!.title}');
-
-      // To prevent a pause between the user tapping the download icon and
-      // the UI showing some sort of progress, set it to queued now.
-      var episode = _episodes.firstWhereOrNull((ep) => ep.guid == e.guid);
-
-      if (episode != null) {
-        episode.downloadState = e.downloadState = DownloadState.queued;
-
-        _refresh();
-
-        var result = await downloadService.downloadEpisode(e);
-
-        // If there was an error downloading the episode, push an error state
-        // and then restore to none.
-        if (!result) {
-          episode.downloadState = e.downloadState = DownloadState.failed;
-          _refresh();
-          episode.downloadState = e.downloadState = DownloadState.none;
-          _refresh();
-        }
-      }
-    });
-  }
-
-  /// Sets up a listener to listen for status updates from any currently downloading episode.
-  ///
-  /// If the ID of a current download matches that of an episode currently in
-  /// use, we update the status of the episode and push it back into the episode stream.
-  void _listenDownloads() {
-    // Listen to download progress
-    MobileDownloadService.downloadProgress.listen((downloadProgress) {
-      downloadService.findEpisodeByTaskId(downloadProgress.id).then((downloadable) {
-        if (downloadable != null) {
-          // If the download matches a current episode push the update back into the stream.
-          var episode = _episodes.firstWhereOrNull((e) => e.downloadTaskId == downloadProgress.id);
-
-          if (episode != null) {
-            // Update the stream.
-            _refresh();
-          }
-        } else {
-          _log.severe('Downloadable not found with id ${downloadProgress.id}');
-        }
-      });
-    });
-  }
-
   /// Listen to episode change events sent by the [Repository]
   void _listenEpisodeRepositoryEvents() {
     podcastService.episodeListener.listen((state) {
@@ -380,6 +315,9 @@ class PodcastBloc extends Bloc {
           break;
         case PodcastEvent.unsubscribe:
           if (_podcast != null) {
+            if (_podcast!.guid != null) {
+              await audioPlayerService.removePodcastEpisodes(_podcast!.guid!);
+            }
             await podcastService.unsubscribe(_podcast!);
             _podcast!.id = null;
             _podcastStream.add(BlocPopulatedState<Podcast>(results: _podcast));
@@ -401,6 +339,11 @@ class PodcastBloc extends Bloc {
             }
 
             await podcastService.saveEpisodes(changedEpisodes);
+
+            if (_podcast!.guid != null) {
+              await audioPlayerService.removePodcastEpisodes(_podcast!.guid!);
+            }
+
             _episodesStream.add(_podcast!.episodes);
           }
           break;
@@ -518,9 +461,6 @@ class PodcastBloc extends Bloc {
 
   /// Sink to load a podcast.
   void Function(Feed) get load => _podcastFeed.add;
-
-  /// Sink to trigger an episode download.
-  void Function(Episode?) get downloadEpisode => _downloadEpisode.add;
 
   void Function(PodcastEvent) get podcastEvent => _podcastEvent.add;
 

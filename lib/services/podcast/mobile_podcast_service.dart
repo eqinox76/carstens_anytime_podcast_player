@@ -605,19 +605,22 @@ class MobilePodcastService extends PodcastService {
   }
 
   @override
-  Future<List<Episode>> loadDownloads() async {
-    return repository.findDownloads();
-  }
-
-  @override
-  Future<List<Episode>> loadEpisodes() async {
-    return repository.findAllEpisodes();
-  }
-
-  @override
   Future<void> deleteDownload(Episode episode) async {
-    // If this episode is currently downloading, cancel the download first.
-    if (episode.downloadState == DownloadState.downloaded) {
+    final wasDownloadedOrActive = episode.downloadState == DownloadState.downloaded ||
+        episode.downloadState == DownloadState.downloading ||
+        episode.downloadState == DownloadState.queued;
+
+    if ((episode.downloadState == DownloadState.downloading || episode.downloadState == DownloadState.queued) &&
+        episode.downloadTaskId != null &&
+        (episode.downloadPercentage ?? 0) < 100) {
+      try {
+        await FlutterDownloader.cancel(taskId: episode.downloadTaskId!);
+      } catch (e) {
+        _log.fine('Could not cancel download task ${episode.downloadTaskId}: $e');
+      }
+    }
+
+    if (wasDownloadedOrActive && !episode.played) {
       if (settingsService.markDeletedEpisodesAsPlayed) {
         episode.played = true;
       } else if (episode.pguid != null) {
@@ -626,8 +629,11 @@ class MobilePodcastService extends PodcastService {
           episode.played = true;
         }
       }
-    } else if (episode.downloadState == DownloadState.downloading && episode.downloadPercentage! < 100) {
-      await FlutterDownloader.cancel(taskId: episode.downloadTaskId!);
+    }
+
+    String? localPath;
+    if (episode.filepath != null && episode.filename != null) {
+      localPath = await resolvePath(episode);
     }
 
     episode.downloadTaskId = null;
@@ -642,15 +648,15 @@ class MobilePodcastService extends PodcastService {
 
     await repository.saveEpisode(episode);
 
-    final f = File.fromUri(Uri.file(await resolvePath(episode)));
+    if (localPath != null) {
+      final f = File.fromUri(Uri.file(localPath));
 
-    _log.fine('Deleting file ${f.path}');
+      _log.fine('Deleting file ${f.path}');
 
-    if (await f.exists()) {
-      f.delete();
+      if (await f.exists()) {
+        await f.delete();
+      }
     }
-
-    return;
   }
 
   @override
@@ -658,7 +664,7 @@ class MobilePodcastService extends PodcastService {
     episode.played = !episode.played;
     episode.position = 0;
 
-    repository.saveEpisode(episode);
+    await repository.saveEpisode(episode);
   }
 
   @override

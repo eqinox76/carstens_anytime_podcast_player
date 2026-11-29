@@ -17,13 +17,10 @@ import 'package:anytime/services/podcast/podcast_service.dart';
 import 'package:collection/collection.dart' show IterableExtension;
 import 'package:logging/logging.dart';
 import 'package:mp3_info/mp3_info.dart';
-import 'package:rxdart/rxdart.dart';
 
 /// An implementation of a [DownloadService] that handles downloading
 /// of episodes on mobile.
 class MobileDownloadService extends DownloadService {
-  static BehaviorSubject<DownloadProgress> downloadProgress = BehaviorSubject<DownloadProgress>();
-
   final log = Logger('MobileDownloadService');
   final Repository repository;
   final DownloadManager downloadManager;
@@ -37,12 +34,7 @@ class MobileDownloadService extends DownloadService {
     required this.podcastService,
     this.onAutoDownloadComplete,
   }) {
-    _downloadSubscription = downloadManager.downloadProgress.listen((progress) {
-      if (!downloadProgress.isClosed) {
-        downloadProgress.add(progress);
-      }
-      _updateDownloadProgress(progress);
-    });
+    _downloadSubscription = downloadManager.downloadProgress.listen(_updateDownloadProgress);
   }
 
   @override
@@ -147,11 +139,6 @@ class MobileDownloadService extends DownloadService {
       log.warning('Episode download failed (${episode.title})', e, stack);
       return false;
     }
-  }
-
-  @override
-  Future<Episode?> findEpisodeByTaskId(String taskId) {
-    return repository.findEpisodeByTaskId(taskId);
   }
 
   Future<void> _updateDownloadProgress(DownloadProgress progress) async {

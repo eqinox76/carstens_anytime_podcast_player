@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 import 'package:anytime/bloc/podcast/audio_bloc.dart';
+import 'package:anytime/entities/downloadable.dart';
 import 'package:anytime/entities/episode.dart';
 import 'package:anytime/ui/widgets/episode_tile.dart';
 import 'package:anytime/ui/widgets/tile_image.dart';
@@ -28,6 +29,9 @@ class DraggableEpisodeTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final audioBloc = Provider.of<AudioBloc>(context, listen: false);
+    final isDownloading =
+        episode.downloadState == DownloadState.queued || episode.downloadState == DownloadState.downloading;
+    final progress = (episode.downloadPercentage ?? 0).clamp(0, 100);
 
     return ListTile(
       key: Key('DT${episode.guid}'),
@@ -44,7 +48,24 @@ class DraggableEpisodeTile extends StatelessWidget {
         softWrap: false,
         style: textTheme.bodyMedium,
       ),
-      subtitle: EpisodeSubtitle(episode),
+      subtitle: isDownloading
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                EpisodeSubtitle(episode),
+                Padding(
+                  padding: const EdgeInsets.only(top: 4.0),
+                  child: LinearProgressIndicator(
+                    minHeight: 2.0,
+                    value: episode.downloadState == DownloadState.downloading && progress > 0
+                        ? progress / 100.0
+                        : null,
+                  ),
+                ),
+              ],
+            )
+          : EpisodeSubtitle(episode),
       trailing: draggable
           ? ReorderableDragStartListener(
               index: index,

@@ -12,6 +12,7 @@ import 'package:anytime/entities/podcast.dart';
 import 'package:anytime/l10n/L.dart';
 import 'package:anytime/state/queue_event_state.dart';
 import 'package:anytime/ui/podcast/podcast_details.dart';
+import 'package:anytime/ui/podcast/transport_controls.dart';
 import 'package:anytime/ui/widgets/tile_image.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -60,17 +61,25 @@ class PodcastGridTile extends StatelessWidget {
       child: Semantics(
         customSemanticsActions: {
           if (podcast.id != null)
-          CustomSemanticsAction(label: L.of(context)!.podcast_context_play_latest_episode_label): () =>
-              audioBloc.playLatestEpisode(podcast),
+            CustomSemanticsAction(label: L.of(context)!.podcast_context_play_latest_episode_label): () =>
+                audioBloc.playLatestEpisode(podcast),
           if (podcast.id != null)
-          CustomSemanticsAction(label: L.of(context)!.podcast_context_queue_latest_episode_label): () =>
-              queueBloc.queueEvent(QueueAddLatestEpisodeEvent(podcast: podcast)),
+            CustomSemanticsAction(label: L.of(context)!.podcast_context_queue_latest_episode_label): () =>
+                queueWithMobileDataCheck(
+                  context: context,
+                  queueBloc: queueBloc,
+                  event: QueueAddLatestEpisodeEvent(podcast: podcast),
+                ),
           if (podcast.id != null)
-          CustomSemanticsAction(label: L.of(context)!.podcast_context_play_next_episode_label): () =>
-              audioBloc.playNextUnplayedEpisode(podcast),
+            CustomSemanticsAction(label: L.of(context)!.podcast_context_play_next_episode_label): () =>
+                audioBloc.playNextUnplayedEpisode(podcast),
           if (podcast.id != null)
-          CustomSemanticsAction(label: L.of(context)!.podcast_context_queue_next_episode_label): () =>
-              queueBloc.queueEvent(QueueAddNextUnplayedEpisodeEvent(podcast: podcast)),
+            CustomSemanticsAction(label: L.of(context)!.podcast_context_queue_next_episode_label): () =>
+                queueWithMobileDataCheck(
+                  context: context,
+                  queueBloc: queueBloc,
+                  event: QueueAddNextUnplayedEpisodeEvent(podcast: podcast),
+                ),
         },
         label: '$semanticTitle, ${podcast.copyright}',
         child: GridTile(
@@ -100,48 +109,56 @@ class PodcastGridTile extends StatelessWidget {
     if (Platform.isIOS || Platform.isMacOS) {
       showCupertinoModalPopup<void>(
         context: context,
-        builder: (BuildContext context) {
+        builder: (BuildContext sheetContext) {
           return CupertinoActionSheet(
             actions: <Widget>[
               CupertinoActionSheetAction(
                 isDefaultAction: false,
                 onPressed: () {
                   audioBloc.playLatestEpisode(podcast);
-                  Navigator.pop(context, 'Close');
+                  Navigator.pop(sheetContext, 'Close');
                 },
-                child: Text(L.of(context)!.podcast_context_play_latest_episode_label),
+                child: Text(L.of(sheetContext)!.podcast_context_play_latest_episode_label),
               ),
               CupertinoActionSheetAction(
                 isDefaultAction: false,
                 onPressed: () {
-                  queueBloc.queueEvent(QueueAddLatestEpisodeEvent(podcast: podcast));
-                  Navigator.pop(context, 'Close');
+                  Navigator.pop(sheetContext, 'Close');
+                  queueWithMobileDataCheck(
+                    context: context,
+                    queueBloc: queueBloc,
+                    event: QueueAddLatestEpisodeEvent(podcast: podcast),
+                  );
                 },
-                child: Text(L.of(context)!.podcast_context_queue_latest_episode_label),
+                child: Text(L.of(sheetContext)!.podcast_context_queue_latest_episode_label),
               ),
               CupertinoActionSheetAction(
                 isDefaultAction: false,
                 onPressed: () {
                   audioBloc.playNextUnplayedEpisode(podcast);
-                  Navigator.pop(context, 'Close');
+                  Navigator.pop(sheetContext, 'Close');
                 },
-                child: Text(L.of(context)!.podcast_context_play_next_episode_label),
+                child: Text(L.of(sheetContext)!.podcast_context_play_next_episode_label),
               ),
               CupertinoActionSheetAction(
                 isDefaultAction: false,
                 onPressed: () {
-                  queueBloc.queueEvent(QueueAddNextUnplayedEpisodeEvent(podcast: podcast));
-                  Navigator.pop(context, 'Close');
+                  Navigator.pop(sheetContext, 'Close');
+                  queueWithMobileDataCheck(
+                    context: context,
+                    queueBloc: queueBloc,
+                    event: QueueAddNextUnplayedEpisodeEvent(podcast: podcast),
+                  );
                 },
-                child: Text(L.of(context)!.podcast_context_queue_next_episode_label),
+                child: Text(L.of(sheetContext)!.podcast_context_queue_next_episode_label),
               ),
             ],
             cancelButton: CupertinoActionSheetAction(
               isDefaultAction: false,
               onPressed: () {
-                Navigator.pop(context, 'Close');
+                Navigator.pop(sheetContext, 'Close');
               },
-              child: Text(L.of(context)!.close_button_label),
+              child: Text(L.of(sheetContext)!.close_button_label),
             ),
           );
         },
@@ -149,43 +166,51 @@ class PodcastGridTile extends StatelessWidget {
     } else {
       showDialog(
         context: context,
-        builder: (BuildContext context) {
+        builder: (BuildContext dialogContext) {
           return Semantics(
             header: true,
             child: SimpleDialog(
-              title: Text(L.of(context)!.label_podcast_actions),
+              title: Text(L.of(dialogContext)!.label_podcast_actions),
               children: <Widget>[
                 SimpleDialogOption(
                   onPressed: () {
                     audioBloc.playLatestEpisode(podcast);
-                    Navigator.pop(context, '');
+                    Navigator.pop(dialogContext, '');
                   },
                   padding: const EdgeInsets.symmetric(vertical: 16.0, horizontal: 24.0),
-                  child: Text(L.of(context)!.podcast_context_play_latest_episode_label),
+                  child: Text(L.of(dialogContext)!.podcast_context_play_latest_episode_label),
                 ),
                 SimpleDialogOption(
                   onPressed: () {
-                    queueBloc.queueEvent(QueueAddLatestEpisodeEvent(podcast: podcast));
-                    Navigator.pop(context, '');
+                    Navigator.pop(dialogContext, '');
+                    queueWithMobileDataCheck(
+                      context: context,
+                      queueBloc: queueBloc,
+                      event: QueueAddLatestEpisodeEvent(podcast: podcast),
+                    );
                   },
                   padding: const EdgeInsets.symmetric(vertical: 16.0, horizontal: 24.0),
-                  child: Text(L.of(context)!.podcast_context_queue_latest_episode_label),
+                  child: Text(L.of(dialogContext)!.podcast_context_queue_latest_episode_label),
                 ),
                 SimpleDialogOption(
                   onPressed: () {
                     audioBloc.playNextUnplayedEpisode(podcast);
-                    Navigator.pop(context, '');
+                    Navigator.pop(dialogContext, '');
                   },
                   padding: const EdgeInsets.symmetric(vertical: 16.0, horizontal: 24.0),
-                  child: Text(L.of(context)!.podcast_context_play_next_episode_label),
+                  child: Text(L.of(dialogContext)!.podcast_context_play_next_episode_label),
                 ),
                 SimpleDialogOption(
                   onPressed: () {
-                    queueBloc.queueEvent(QueueAddNextUnplayedEpisodeEvent(podcast: podcast));
-                    Navigator.pop(context, '');
+                    Navigator.pop(dialogContext, '');
+                    queueWithMobileDataCheck(
+                      context: context,
+                      queueBloc: queueBloc,
+                      event: QueueAddNextUnplayedEpisodeEvent(podcast: podcast),
+                    );
                   },
                   padding: const EdgeInsets.symmetric(vertical: 16.0, horizontal: 24.0),
-                  child: Text(L.of(context)!.podcast_context_queue_next_episode_label),
+                  child: Text(L.of(dialogContext)!.podcast_context_queue_next_episode_label),
                 ),
               ],
             ),

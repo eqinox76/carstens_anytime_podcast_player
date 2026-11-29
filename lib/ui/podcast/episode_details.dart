@@ -5,18 +5,17 @@
 import 'package:anytime/bloc/podcast/episode_bloc.dart';
 import 'package:anytime/bloc/podcast/queue_bloc.dart';
 import 'package:anytime/core/utils.dart';
+import 'package:anytime/entities/downloadable.dart';
 import 'package:anytime/entities/episode.dart';
 import 'package:anytime/l10n/L.dart';
 import 'package:anytime/state/episode_state.dart';
 import 'package:anytime/state/queue_event_state.dart';
 import 'package:anytime/ui/podcast/person_avatar.dart';
 import 'package:anytime/ui/podcast/transport_controls.dart';
-import 'package:anytime/ui/widgets/action_text.dart';
 import 'package:anytime/ui/widgets/episode_tile.dart';
 import 'package:anytime/ui/widgets/podcast_html.dart';
 import 'package:anytime/ui/widgets/tile_image.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_dialogs/flutter_dialogs.dart';
 import 'package:provider/provider.dart';
 
 /// This class renders the more info widget that is accessed from the 'more'
@@ -131,12 +130,17 @@ class EpisodeToolBar extends StatelessWidget {
         stream: episodeBloc.episodeListener.where((e) => e.episode.guid == episode.guid),
         initialData: EpisodeUpdateState(episode),
         builder: (context, episodeSnapshot) {
+          final currentEpisode = episodeSnapshot.data!.episode;
+
           return StreamBuilder<QueueState>(
               stream: queueBloc.queue,
               initialData: QueueEmptyState(),
               builder: (context, queueSnapshot) {
                 final data = queueSnapshot.data!;
-                final queued = queueSnapshot.data!.queue.any((element) => element.guid == episode.guid);
+                final queued = data.queue.any((element) => element.guid == episode.guid) ||
+                    currentEpisode.downloaded ||
+                    currentEpisode.downloadState == DownloadState.downloading ||
+                    currentEpisode.downloadState == DownloadState.queued;
 
                 return Padding(
                   padding: const EdgeInsets.only(left: 8.0, right: 8.0),
@@ -146,80 +150,37 @@ class EpisodeToolBar extends StatelessWidget {
                       IconButton(
                         visualDensity: VisualDensity.compact,
                         icon: Icon(
-                          Icons.delete_outline,
-                          semanticLabel: L.of(context)!.delete_episode_button_label,
-                          size: 20,
-                        ),
-                        onPressed: episodeSnapshot.data!.episode.downloaded
-                            ? () {
-                                showPlatformDialog<void>(
-                                  context: context,
-                                  useRootNavigator: false,
-
-                                  /// TODO: Extract to own delete dialog for reuse
-                                  builder: (_) => BasicDialogAlert(
-                                    title: Text(
-                                      L.of(context)!.delete_episode_title,
-                                    ),
-                                    content: Text(L.of(context)!.delete_episode_confirmation),
-                                    actions: <Widget>[
-                                      BasicDialogAction(
-                                        title: ActionText(
-                                          L.of(context)!.cancel_button_label,
-                                        ),
-                                        onPressed: () {
-                                          Navigator.pop(context);
-                                        },
-                                      ),
-                                      BasicDialogAction(
-                                        title: ActionText(
-                                          L.of(context)!.delete_button_label,
-                                        ),
-                                        iosIsDefaultAction: true,
-                                        iosIsDestructiveAction: true,
-                                        onPressed: () {
-                                          episodeBloc.deleteDownload(episode);
-                                          Navigator.pop(context);
-                                        },
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              }
-                            : null,
-                      ),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        icon: Icon(
                           queued ? Icons.playlist_add_check_outlined : Icons.playlist_add_outlined,
                           semanticLabel: queued
                               ? L.of(context)!.semantics_remove_from_queue
                               : L.of(context)!.semantics_add_to_queue,
                           size: 20,
                         ),
-                        onPressed: data.playing?.guid == episodeSnapshot.data!.episode.guid
+                        onPressed: data.playing?.guid == currentEpisode.guid
                             ? null
                             : () {
                                 if (queued) {
-                                  queueBloc.queueEvent(QueueRemoveEvent(episode: episode));
+                                  queueBloc.queueEvent(QueueRemoveEvent(episode: currentEpisode));
                                 } else {
-                                  queueBloc.queueEvent(QueueAddEvent(episode: episode));
+                                  queueWithMobileDataCheck(
+                                    context: context,
+                                    queueBloc: queueBloc,
+                                    event: QueueAddEvent(episode: currentEpisode),
+                                    alreadyDownloaded: currentEpisode.downloaded,
+                                  );
                                 }
                               },
                       ),
                       IconButton(
                         visualDensity: VisualDensity.compact,
                         icon: Icon(
-                          episodeSnapshot.data!.episode.played
-                              ? Icons.unpublished_outlined
-                              : Icons.check_circle_outline,
-                          semanticLabel: episodeSnapshot.data!.episode.played
-                              ? L.of(context)!.mark_unplayed_label
-                              : L.of(context)!.mark_played_label,
+                          currentEpisode.played ? Icons.unpublished_outlined : Icons.check_circle_outline,
+                          semanticLabel:
+                              currentEpisode.played ? L.of(context)!.mark_unplayed_label : L.of(context)!.mark_played_label,
                           size: 20,
                         ),
                         onPressed: () {
-                          episodeBloc.togglePlayed(episode);
+                          episodeBloc.togglePlayed(currentEpisode);
                         },
                       ),
                       IconButton(

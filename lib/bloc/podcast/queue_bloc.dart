@@ -4,19 +4,16 @@
 
 import 'package:anytime/bloc/bloc.dart';
 import 'package:anytime/services/audio/audio_player_service.dart';
-import 'package:anytime/services/podcast/podcast_service.dart';
 import 'package:anytime/state/queue_event_state.dart';
 import 'package:rxdart/rxdart.dart';
 
 /// Handles interaction with the Queue via an [AudioPlayerService].
 class QueueBloc extends Bloc {
   final AudioPlayerService audioPlayerService;
-  final PodcastService podcastService;
   final PublishSubject<QueueEvent> _queueEvent = PublishSubject<QueueEvent>();
 
   QueueBloc({
     required this.audioPlayerService,
-    required this.podcastService,
   }) {
     _handleQueueEvents();
   }
@@ -53,12 +50,6 @@ class QueueBloc extends Bloc {
       } else if (event is QueueClearEvent) {
         await audioPlayerService.clearUpNext();
       }
-    });
-
-    audioPlayerService.queueState!.debounceTime(const Duration(seconds: 2)).listen((event) {
-      podcastService.saveQueue(event.queue).then((value) {
-        /// Queue saved.
-      });
     });
   }
 

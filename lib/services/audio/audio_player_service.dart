@@ -94,6 +94,9 @@ abstract class AudioPlayerService {
   /// Empty the up next queue
   Future<void> clearUpNext();
 
+  /// Remove all queued and downloaded episodes belonging to [pguid] and stop playback if active.
+  Future<void> removePodcastEpisodes(String pguid);
+
   /// Sort the up next queue
   Future<void> sortUpNext(QueueSortOrder sortOrder);
 

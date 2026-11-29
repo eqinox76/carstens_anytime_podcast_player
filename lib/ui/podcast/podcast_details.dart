@@ -311,8 +311,6 @@ class _PodcastDetailsState extends State<PodcastDetails> {
                                   return snapshot.data!.isNotEmpty
                                       ? PodcastEpisodeList(
                                           episodes: snapshot.data!,
-                                          play: true,
-                                          download: true,
                                         )
                                       : const SliverToBoxAdapter(child: NoEpisodesFound());
                                 } else {

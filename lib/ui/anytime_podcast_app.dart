@@ -40,7 +40,6 @@ import 'package:anytime/services/podcast/podcast_service.dart';
 import 'package:anytime/services/settings/mobile_settings_service.dart';
 import 'package:anytime/state/library_state.dart';
 import 'package:anytime/ui/library/discovery.dart';
-import 'package:anytime/ui/library/downloads.dart';
 import 'package:anytime/ui/library/library.dart';
 import 'package:anytime/ui/podcast/mini_player.dart';
 import 'package:anytime/ui/podcast/podcast_details.dart';
@@ -99,11 +98,12 @@ class AnytimePodcastApp extends StatefulWidget {
 
     assert(podcastService != null);
 
-    audioPlayerService = DefaultAudioPlayerService(
+    final defaultAudioPlayerService = DefaultAudioPlayerService(
       repository: repository,
       settingsService: mobileSettingsService,
       podcastService: podcastService!,
     );
+    audioPlayerService = defaultAudioPlayerService;
 
     downloadService = MobileDownloadService(
       repository: repository,
@@ -111,6 +111,8 @@ class AnytimePodcastApp extends StatefulWidget {
       podcastService: podcastService!,
       onAutoDownloadComplete: audioPlayerService.addUpNextEpisode,
     );
+
+    defaultAudioPlayerService.downloadService = downloadService;
 
     podcastService!.autoDownloadService = AutoDownloadService(
       repository: repository,
@@ -226,7 +228,6 @@ class AnytimePodcastAppState extends State<AnytimePodcastApp> {
         Provider<QueueBloc>(
           create: (_) => QueueBloc(
             audioPlayerService: widget.audioPlayerService,
-            podcastService: widget.podcastService!,
           ),
           dispose: (_, value) => value.dispose(),
         )
@@ -397,11 +398,131 @@ class _AnytimeHomePageState extends State<AnytimeHomePage> with WidgetsBindingOb
     }
   }
 
+  List<Widget> _appBarActions(BuildContext context, ThemeData theme) {
+    return <Widget>[
+      IconButton(
+        icon: Icon(
+          Icons.search,
+          semanticLabel: L.of(context)!.search_for_podcasts_hint,
+        ),
+        onPressed: () async {
+          await Navigator.push(
+            context,
+            defaultTargetPlatform == TargetPlatform.iOS
+                ? MaterialPageRoute<void>(
+                    fullscreenDialog: false,
+                    settings: const RouteSettings(name: 'search'),
+                    builder: (context) => const Search())
+                : SlideRightRoute(
+                    widget: const Search(),
+                    settings: const RouteSettings(name: 'search'),
+                  ),
+          );
+        },
+      ),
+      PopupMenuButton<String>(
+        onSelected: _menuSelect,
+        icon: const Icon(
+          Icons.more_vert,
+        ),
+        itemBuilder: (BuildContext context) {
+          return <PopupMenuEntry<String>>[
+            if (feedbackUrl.isNotEmpty)
+              PopupMenuItem<String>(
+                textStyle: theme.textTheme.titleMedium,
+                value: 'feedback',
+                child: Focus(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      const Padding(
+                        padding: EdgeInsets.only(right: 8.0),
+                        child: Icon(Icons.feedback_outlined, size: 18.0),
+                      ),
+                      Text(L.of(context)!.feedback_menu_item_label),
+                    ],
+                  ),
+                ),
+              ),
+            PopupMenuItem<String>(
+              textStyle: theme.textTheme.titleMedium,
+              value: 'layout',
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(right: 8.0),
+                    child: Icon(Icons.dashboard, size: 18.0),
+                  ),
+                  Text(L.of(context)!.layout_label),
+                ],
+              ),
+            ),
+            PopupMenuItem<String>(
+              textStyle: theme.textTheme.titleMedium,
+              value: 'rss',
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(right: 8.0),
+                    child: Icon(Icons.rss_feed, size: 18.0),
+                  ),
+                  Text(L.of(context)!.add_rss_feed_option),
+                ],
+              ),
+            ),
+            PopupMenuItem<String>(
+              textStyle: theme.textTheme.titleMedium,
+              value: 'library',
+              enabled: !libraryRefreshing,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(right: 8.0),
+                    child: Icon(Icons.refresh, size: 18.0),
+                  ),
+                  Text(L.of(context)!.update_library_option),
+                ],
+              ),
+            ),
+            PopupMenuItem<String>(
+              textStyle: theme.textTheme.titleMedium,
+              value: 'settings',
+              child: Row(
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(right: 8.0),
+                    child: Icon(Icons.settings, size: 18.0),
+                  ),
+                  Text(L.of(context)!.settings_label),
+                ],
+              ),
+            ),
+            PopupMenuItem<String>(
+              textStyle: theme.textTheme.titleMedium,
+              value: 'about',
+              child: Row(
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(right: 8.0),
+                    child: Icon(Icons.info_outline, size: 18.0),
+                  ),
+                  Text(L.of(context)!.about_label),
+                ],
+              ),
+            ),
+          ];
+        },
+      ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final pager = Provider.of<PagerBloc>(context);
-    final searchBloc = Provider.of<EpisodeBloc>(context);
     final backgroundColour = Theme.of(context).scaffoldBackgroundColor;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -411,160 +532,52 @@ class _AnytimeHomePageState extends State<AnytimeHomePage> with WidgetsBindingOb
         body: Column(
           children: <Widget>[
             Expanded(
-              child: CustomScrollView(
-                slivers: <Widget>[
-                  SliverVisibility(
-                    visible: widget.topBarVisible,
-                    sliver: SliverAppBar(
-                      title: ExcludeSemantics(
-                        child: TitleWidget(),
-                      ),
-                      backgroundColor: backgroundColour,
-                      floating: false,
-                      pinned: true,
-                      snap: false,
-                      actions: <Widget>[
-                        IconButton(
-                          icon: Icon(
-                            Icons.search,
-                            semanticLabel: L.of(context)!.search_for_podcasts_hint,
+              child: StreamBuilder<int>(
+                stream: pager.currentPage,
+                initialData: 0,
+                builder: (BuildContext context, AsyncSnapshot<int> snapshot) {
+                  final index = snapshot.data ?? 0;
+
+                  if (index == 2) {
+                    return Column(
+                      children: [
+                        if (widget.topBarVisible)
+                          AppBar(
+                            title: ExcludeSemantics(
+                              child: TitleWidget(),
+                            ),
+                            backgroundColor: backgroundColour,
+                            actions: _appBarActions(context, theme),
                           ),
-                          onPressed: () async {
-                            await Navigator.push(
-                              context,
-                              defaultTargetPlatform == TargetPlatform.iOS
-                                  ? MaterialPageRoute<void>(
-                                      fullscreenDialog: false,
-                                      settings: const RouteSettings(name: 'search'),
-                                      builder: (context) => const Search())
-                                  : SlideRightRoute(
-                                      widget: const Search(),
-                                      settings: const RouteSettings(name: 'search'),
-                                    ),
-                            );
-                          },
-                        ),
-                        IconButton(
-                          icon: Icon(
-                            Icons.featured_play_list_outlined,
-                            semanticLabel: L.of(context)!.open_up_next_hint,
+                        const Expanded(
+                          child: Padding(
+                            padding: EdgeInsets.only(top: 8.0),
+                            child: UpNextView(),
                           ),
-                          onPressed: () async {
-                            await Navigator.push(
-                              context,
-                              MaterialPageRoute<void>(
-                                fullscreenDialog: false,
-                                settings: const RouteSettings(name: 'queue'),
-                                builder: (context) => const UpNextPage(),
-                              ),
-                            );
-                          },
-                        ),
-                        PopupMenuButton<String>(
-                          onSelected: _menuSelect,
-                          icon: const Icon(
-                            Icons.more_vert,
-                          ),
-                          itemBuilder: (BuildContext context) {
-                            return <PopupMenuEntry<String>>[
-                              if (feedbackUrl.isNotEmpty)
-                                PopupMenuItem<String>(
-                                  textStyle: theme.textTheme.titleMedium,
-                                  value: 'feedback',
-                                  child: Focus(
-                                    child: Row(
-                                      crossAxisAlignment: CrossAxisAlignment.center,
-                                      children: [
-                                        const Padding(
-                                          padding: EdgeInsets.only(right: 8.0),
-                                          child: Icon(Icons.feedback_outlined, size: 18.0),
-                                        ),
-                                        Text(L.of(context)!.feedback_menu_item_label),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              PopupMenuItem<String>(
-                                textStyle: theme.textTheme.titleMedium,
-                                value: 'layout',
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.center,
-                                  children: [
-                                    const Padding(
-                                      padding: EdgeInsets.only(right: 8.0),
-                                      child: Icon(Icons.dashboard, size: 18.0),
-                                    ),
-                                    Text(L.of(context)!.layout_label),
-                                  ],
-                                ),
-                              ),
-                              PopupMenuItem<String>(
-                                textStyle: theme.textTheme.titleMedium,
-                                value: 'rss',
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.center,
-                                  children: [
-                                    const Padding(
-                                      padding: EdgeInsets.only(right: 8.0),
-                                      child: Icon(Icons.rss_feed, size: 18.0),
-                                    ),
-                                    Text(L.of(context)!.add_rss_feed_option),
-                                  ],
-                                ),
-                              ),
-                              PopupMenuItem<String>(
-                                textStyle: theme.textTheme.titleMedium,
-                                value: 'library',
-                                enabled: !libraryRefreshing,
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.center,
-                                  children: [
-                                    const Padding(
-                                      padding: EdgeInsets.only(right: 8.0),
-                                      child: Icon(Icons.refresh, size: 18.0),
-                                    ),
-                                    Text(L.of(context)!.update_library_option),
-                                  ],
-                                ),
-                              ),
-                              PopupMenuItem<String>(
-                                textStyle: theme.textTheme.titleMedium,
-                                value: 'settings',
-                                child: Row(
-                                  children: [
-                                    const Padding(
-                                      padding: EdgeInsets.only(right: 8.0),
-                                      child: Icon(Icons.settings, size: 18.0),
-                                    ),
-                                    Text(L.of(context)!.settings_label),
-                                  ],
-                                ),
-                              ),
-                              PopupMenuItem<String>(
-                                textStyle: theme.textTheme.titleMedium,
-                                value: 'about',
-                                child: Row(
-                                  children: [
-                                    const Padding(
-                                      padding: EdgeInsets.only(right: 8.0),
-                                      child: Icon(Icons.info_outline, size: 18.0),
-                                    ),
-                                    Text(L.of(context)!.about_label),
-                                  ],
-                                ),
-                              ),
-                            ];
-                          },
                         ),
                       ],
-                    ),
-                  ),
-                  StreamBuilder<int>(
-                      stream: pager.currentPage,
-                      builder: (BuildContext context, AsyncSnapshot<int> snapshot) {
-                        return _fragment(snapshot.data, searchBloc);
-                      }),
-                ],
+                    );
+                  }
+
+                  return CustomScrollView(
+                    slivers: <Widget>[
+                      SliverVisibility(
+                        visible: widget.topBarVisible,
+                        sliver: SliverAppBar(
+                          title: ExcludeSemantics(
+                            child: TitleWidget(),
+                          ),
+                          backgroundColor: backgroundColour,
+                          floating: false,
+                          pinned: true,
+                          snap: false,
+                          actions: _appBarActions(context, theme),
+                        ),
+                      ),
+                      _fragment(index),
+                    ],
+                  );
+                },
               ),
             ),
             const MiniPlayer(),
@@ -592,18 +605,13 @@ class _AnytimeHomePageState extends State<AnytimeHomePage> with WidgetsBindingOb
                     icon: index == 0 ? const Icon(Icons.library_music) : const Icon(Icons.library_music_outlined),
                     label: L.of(context)!.library,
                   ),
-                  // To be fleshed out later.
-                  // BottomNavigationBarItem(
-                  //   icon: index == 0 ? Icon(Icons.article_rounded) : Icon(Icons.article_outlined),
-                  //   label: 'Episodes',
-                  // ),
                   BottomNavigationBarItem(
                     icon: index == 1 ? const Icon(Icons.explore) : const Icon(Icons.explore_outlined),
                     label: L.of(context)!.discover,
                   ),
                   BottomNavigationBarItem(
-                    icon: index == 2 ? const Icon(Icons.download) : const Icon(Icons.download_outlined),
-                    label: L.of(context)!.downloads,
+                    icon: index == 2 ? const Icon(Icons.queue_music) : const Icon(Icons.queue_music_outlined),
+                    label: 'Queue',
                   ),
                 ],
               );
@@ -612,16 +620,13 @@ class _AnytimeHomePageState extends State<AnytimeHomePage> with WidgetsBindingOb
     );
   }
 
-  Widget _fragment(int? index, EpisodeBloc searchBloc) {
+  Widget _fragment(int index) {
     if (index == 0) {
       return const Library();
-    } else if (index == 1) {
-      return const Discovery(
-        categories: true,
-      );
-    } else {
-      return const Downloads();
     }
+    return const Discovery(
+      categories: true,
+    );
   }
 
   void _menuSelect(String choice) async {

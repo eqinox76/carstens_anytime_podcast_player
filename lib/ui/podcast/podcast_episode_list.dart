@@ -11,20 +11,10 @@ import 'package:provider/provider.dart';
 
 class PodcastEpisodeList extends StatelessWidget {
   final List<Episode?>? episodes;
-  final IconData icon;
-  final String emptyMessage;
-  final bool play;
-  final bool download;
-
-  static const _defaultIcon = Icons.add_alert;
 
   const PodcastEpisodeList({
     super.key,
     required this.episodes,
-    required this.play,
-    required this.download,
-    this.icon = _defaultIcon,
-    this.emptyMessage = '',
   });
 
   @override
@@ -54,8 +44,6 @@ class PodcastEpisodeList extends StatelessWidget {
 
                 return EpisodeTile(
                   episode: episode,
-                  download: download,
-                  play: play,
                   playing: playing,
                   queued: queued,
                 );
@@ -73,14 +61,9 @@ class PodcastEpisodeList extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: <Widget>[
               Icon(
-                icon,
+                Icons.add_alert,
                 size: 75,
                 color: theme.primaryColor,
-              ),
-              Text(
-                emptyMessage,
-                style: theme.textTheme.titleLarge,
-                textAlign: TextAlign.center,
               ),
             ],
           ),
@@ -121,8 +104,6 @@ class AccessibleSliverList extends StatelessWidget {
         ? SliverPrototypeExtentList.builder(
             prototypeItem: EpisodeTile(
               episode: episode,
-              download: true,
-              play: true,
               playing: false,
               queued: false,
             ),

@@ -23,13 +23,13 @@ For each subscribed podcast with `autoDownloadCount > 0`:
 
 ### Automatic Queueing After Download
 - When an auto-downloaded episode finishes downloading (`DownloadState.downloaded`, 100%), it is automatically appended to the playback queue via `AudioPlayerService.addUpNextEpisode` and persisted.
-- Manually downloaded episodes (`queueAfterDownload == false`) are not automatically added to the queue.
+- Manual queueing initiates downloads directly (see [unified-queue-downloads.md](unified-queue-downloads.md)).
 - Episodes that fail, are cancelled, are deleted, or are marked played before download finishes are not queued, and `queueAfterDownload` is cleared.
 - Duplicates and the currently playing episode are skipped by `addUpNextEpisode`.
 
 ### Deleted Episodes & Cleanup
 - **Deleted episodes:** Marked as played so they are not re-downloaded on subsequent runs (`markDeletedEpisodesAsPlayed` defaults to `true`, and deleting an episode from a subscription with auto-download enabled marks it as played).
-- **No cleanup:** This feature only tops up missing downloads up to `X`. It does not delete excess downloads (e.g., if `X` is lowered from `5` to `3`). Automatic deletion of played episodes remains handled by the existing *Delete played episodes* setting.
+- **No excess cleanup on count reduction:** This feature only tops up missing downloads up to `X`. It does not delete excess downloads if `X` is lowered (e.g., from `5` to `3`). Played episodes always have their downloaded files deleted automatically (see [unified-queue-downloads.md](unified-queue-downloads.md)).
 
 ### Scheduling & Constraints
 - **Combined with feed refresh:** Runs as part of the normal refresh flow (`MobilePodcastService.refreshFeeds`), both on the **hourly** background refresh (`BackgroundFetchConfig`, keeping the current `stopOnTerminate: true` and `enableHeadless: false` behavior) and on **manual** refresh.

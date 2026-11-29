@@ -94,9 +94,6 @@ class _FakeDownloadService implements DownloadService {
   }
 
   @override
-  Future<Episode?> findEpisodeByTaskId(String taskId) async => null;
-
-  @override
   void dispose() {}
 }
 

@@ -39,7 +39,7 @@ Toggling the sort direction in the queue view sorts the current queue in place, 
 - **Settings (`lib/services/settings/settings_service.dart`, `lib/services/settings/mobile_settings_service.dart`):**
   - Stores and retrieves `queueSortOrder` in `SharedPreferences`.
 - **BLoC (`lib/bloc/podcast/queue_bloc.dart`):**
-  - Handles `QueueSortEvent` by calling `audioPlayerService.sortUpNext(event.sortOrder)` and persists the updated order via debounced `podcastService.saveQueue(...)`.
+  - Handles `QueueSortEvent` by calling `audioPlayerService.sortUpNext(event.sortOrder)` (which persists the updated order directly via `podcastService.saveQueue(...)`).
 - **Audio Service (`lib/services/audio/audio_player_service.dart`, `lib/services/audio/default_audio_player_service.dart`):**
   - Implements `sortUpNext` and `sortQueueEpisodes`.
   - Re-sorts on `addUpNextEpisode` and `_loadQueue` using the persisted `QueueSortOrder`.

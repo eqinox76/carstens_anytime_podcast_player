@@ -200,10 +200,6 @@ abstract class PodcastService {
     required int id,
   });
 
-  Future<List<Episode>> loadDownloads();
-
-  Future<List<Episode>> loadEpisodes();
-
   Future<List<Chapter>> loadChaptersByUrl({required String url});
 
   Future<Transcript> loadTranscriptByUrl({required TranscriptUrl transcriptUrl});
