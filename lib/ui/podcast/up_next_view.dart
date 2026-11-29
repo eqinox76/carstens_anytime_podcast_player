@@ -232,7 +232,11 @@ class UpNextView extends StatelessWidget {
                             ),
                           );
                         },
-                        onReorderItem: (int oldIndex, int newIndex) {
+                        onReorder: (int oldIndex, int newIndex) {
+                          if (oldIndex < newIndex) {
+                            newIndex -= 1;
+                          }
+
                           queueBloc.queueEvent(QueueMoveEvent(
                             episode: snapshot.data!.queue[oldIndex],
                             oldIndex: oldIndex,
