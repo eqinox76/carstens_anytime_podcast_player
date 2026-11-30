@@ -152,6 +152,24 @@ class _MaterialPodcastMenu extends StatelessWidget {
                     ],
                   ),
                 ),
+                PopupMenuItem<String>(
+                  value: 'favourite',
+                  enabled: currentPodcast.subscribed,
+                  child: Row(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8.0),
+                        child: Icon(
+                          currentPodcast.favourite ? Icons.star : Icons.star_outline,
+                          size: 18.0,
+                        ),
+                      ),
+                      Text(
+                        '${L.of(context)!.favourite_podcast_label} (${currentPodcast.favourite ? L.of(context)!.favourite_podcast_on_label : L.of(context)!.favourite_podcast_off_label})',
+                      ),
+                    ],
+                  ),
+                ),
                 const PopupMenuDivider(),
                 PopupMenuItem<String>(
                   value: 'sharepod',
@@ -231,6 +249,8 @@ class _MaterialPodcastMenu extends StatelessWidget {
       if (result != null) {
         bloc.skipBeginningSeconds(result);
       }
+    } else if (value == 'favourite') {
+      bloc.favourite(!currentPodcast.favourite);
     } else if (value == 'web') {
       final uri = Uri.parse(podcast.link!);
 
@@ -349,6 +369,17 @@ class _CupertinoContextMenu extends StatelessWidget {
                         },
                         child: Text(
                           '${L.of(sheetContext)!.skip_beginning_label} (${currentPodcast.skipBeginningSeconds == 0 ? L.of(sheetContext)!.skip_beginning_off_label : '${currentPodcast.skipBeginningSeconds}s'})',
+                        ),
+                      ),
+                    if (currentPodcast.subscribed)
+                      CupertinoActionSheetAction(
+                        isDefaultAction: true,
+                        onPressed: () {
+                          bloc.favourite(!currentPodcast.favourite);
+                          Navigator.pop(sheetContext, 'Cancel');
+                        },
+                        child: Text(
+                          '${L.of(sheetContext)!.favourite_podcast_label} (${currentPodcast.favourite ? L.of(sheetContext)!.favourite_podcast_on_label : L.of(sheetContext)!.favourite_podcast_off_label})',
                         ),
                       ),
                     CupertinoActionSheetAction(

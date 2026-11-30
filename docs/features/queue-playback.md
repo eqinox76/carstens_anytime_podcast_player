@@ -21,9 +21,10 @@ When the currently playing episode finishes:
 ### Sort Direction Toggle
 Toggling the sort direction in the queue view sorts the current queue in place, persists the preference, and updates `QueueListState`:
 - **Newest first (`QueueSortOrder.newestFirst`):** Sorts all queued episodes by `publicationDate` descending.
-- **By podcast (`QueueSortOrder.byPodcast`):** Two-step sort:
-  1. First by subscription name (`Episode.podcast`, case-insensitive ascending).
-  2. Within each subscription, **oldest first** (`publicationDate` ascending).
+- **By podcast (`QueueSortOrder.byPodcast`):**
+  1. Favourite podcasts (`Podcast.favourite == true`) are pinned first, followed by non-favourite podcasts (see [favourite-podcasts.md](favourite-podcasts.md)).
+  2. Within each tier, sorted by subscription name (`Episode.podcast`, case-insensitive ascending).
+  3. Within each subscription, **oldest first** (`publicationDate` ascending).
 
 ## UI
 

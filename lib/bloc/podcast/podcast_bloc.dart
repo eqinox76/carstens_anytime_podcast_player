@@ -69,6 +69,9 @@ class PodcastBloc extends Bloc {
   /// Receives per-subscription skip-beginning seconds updates.
   final PublishSubject<int> _skipBeginningSeconds = PublishSubject<int>();
 
+  /// Receives per-subscription favourite/pinned state updates.
+  final PublishSubject<bool> _favourite = PublishSubject<bool>();
+
   /// Receives episode search events.
   final BehaviorSubject<String> _podcastSearchEvent = BehaviorSubject<String>();
 
@@ -113,6 +116,9 @@ class PodcastBloc extends Bloc {
     /// Listen to per-subscription skip-beginning seconds updates
     _listenSkipBeginningSeconds();
 
+    /// Listen to per-subscription favourite updates
+    _listenFavourite();
+
     /// Listen for episode search requests
     _listenPodcastSearchEvents();
 
@@ -146,6 +152,7 @@ class PodcastBloc extends Bloc {
     _podcastEvent.close();
     _autoDownloadCount.close();
     _skipBeginningSeconds.close();
+    _favourite.close();
     downloadService.dispose();
     super.dispose();
   }
@@ -451,6 +458,17 @@ class PodcastBloc extends Bloc {
     });
   }
 
+  void _listenFavourite() {
+    _favourite.listen((isFavourite) async {
+      if (_podcast != null && _podcast!.subscribed) {
+        _podcast!.favourite = isFavourite;
+        _podcast = await podcastService.save(_podcast!, withEpisodes: false);
+        _podcastStream.add(BlocPopulatedState<Podcast>(results: _podcast));
+        await audioPlayerService.refreshQueueSort();
+      }
+    });
+  }
+
   void _refreshFeeds() {
     podcastService.refreshFeeds(manual: true).then((_) {
       podcastService.subscriptions().then((subscriptions) {
@@ -484,6 +502,8 @@ class PodcastBloc extends Bloc {
   void Function(int) get autoDownloadCount => _autoDownloadCount.add;
 
   void Function(int) get skipBeginningSeconds => _skipBeginningSeconds.add;
+
+  void Function(bool) get favourite => _favourite.add;
 
   void Function(String) get podcastSearchEvent => _podcastSearchEvent.add;
 

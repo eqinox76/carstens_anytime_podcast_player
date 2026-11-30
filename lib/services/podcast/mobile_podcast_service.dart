@@ -311,11 +311,12 @@ class MobilePodcastService extends PodcastService {
       // We are, so swap in the stored ID so we update the saved version later.
       pc.id = follow.id;
 
-      // And preserve any filter, sort, auto-download & skip-beginning setting applied
+      // And preserve any filter, sort, auto-download, skip-beginning & favourite setting applied
       pc.filter = follow.filter;
       pc.sort = follow.sort;
       pc.autoDownloadCount = follow.autoDownloadCount;
       pc.skipBeginningSeconds = follow.skipBeginningSeconds;
+      pc.favourite = follow.favourite;
     }
 
     // Usually, episodes are order by reverse publication date - but not always.

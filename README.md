@@ -11,6 +11,7 @@ Because this fork is built for a single user, features and defaults are opiniona
 - **AntennaPod database import:** Imports subscriptions and played episode history directly from an AntennaPod SQLite `.db` backup (see [docs/features/antennapod-import.md](docs/features/antennapod-import.md)).
 - **Up Next queue sorting & stop-on-empty:** Stops playback when the queue is empty and provides a queue sort toggle (`Newest first` / `By podcast`, oldest first per subscription) (see [docs/features/queue-playback.md](docs/features/queue-playback.md)).
 - **Per-subscription skip beginning:** Skips the first `0–120s` (in `10s` steps, default `Off`) when starting an episode from `0:00` to bypass intro ads (see [docs/features/skip-beginning.md](docs/features/skip-beginning.md)).
+- **Favourite podcasts:** Marks individual subscriptions as favourite so they are pinned first (sorted alphabetically) when the Up Next queue is sorted **By podcast** (see [docs/features/favourite-podcasts.md](docs/features/favourite-podcasts.md)).
 - **Automated Android releases:** GitHub Actions builds and publishes signed `arm64` release APKs directly to [GitHub Releases](https://github.com/eqinox76/carstens_anytime_podcast_player/releases) for direct installation or updates via Obtainium.
 
 ## Building & Testing

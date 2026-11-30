@@ -246,13 +246,14 @@ class DefaultAudioPlayerService extends AudioPlayerService {
     }
   }
 
-  void _requeueInterruptedEpisode(Episode? previous) {
+  Future<void> _requeueInterruptedEpisode(Episode? previous) async {
     if (previous != null &&
         !previous.played &&
         previous.downloadState != DownloadState.none &&
         !_queue.any((e) => e.guid == previous.guid)) {
       _queue.add(previous);
-      sortQueueEpisodes(_queue, _queueSortOrder);
+      final favouriteGuids = await _loadFavouritePodcastGuids();
+      sortQueueEpisodes(_queue, _queueSortOrder, favouritePodcastGuids: favouriteGuids);
     }
   }
 
@@ -286,7 +287,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
       }
 
       if (_currentEpisode != null && _currentEpisode!.guid != episode.guid) {
-        _requeueInterruptedEpisode(_currentEpisode);
+        await _requeueInterruptedEpisode(_currentEpisode);
       }
 
       // If we are attempting to play an episode that is also in the queue, remove it from the queue.
@@ -399,7 +400,8 @@ class DefaultAudioPlayerService extends AudioPlayerService {
       }
 
       _queue.add(episode);
-      sortQueueEpisodes(_queue, _queueSortOrder);
+      final favouriteGuids = await _loadFavouritePodcastGuids();
+      sortQueueEpisodes(_queue, _queueSortOrder, favouritePodcastGuids: favouriteGuids);
       _updateQueueState();
       await podcastService.saveQueue(_queue);
 
@@ -506,16 +508,40 @@ class DefaultAudioPlayerService extends AudioPlayerService {
   Future<void> sortUpNext(QueueSortOrder sortOrder) async {
     _queueSortOrder = sortOrder;
     settingsService.queueSortOrder = sortOrder.name;
-    sortQueueEpisodes(_queue, sortOrder);
+    final favouriteGuids = await _loadFavouritePodcastGuids();
+    sortQueueEpisodes(_queue, sortOrder, favouritePodcastGuids: favouriteGuids);
     _updateQueueState();
     await podcastService.saveQueue(_queue);
+  }
+
+  @override
+  Future<void> refreshQueueSort() async {
+    await _queueLoaded.future;
+
+    if (_queueSortOrder != QueueSortOrder.byPodcast || _queue.isEmpty) {
+      return;
+    }
+
+    final favouriteGuids = await _loadFavouritePodcastGuids();
+    sortQueueEpisodes(_queue, _queueSortOrder, favouritePodcastGuids: favouriteGuids);
+    _updateQueueState();
+    await podcastService.saveQueue(_queue);
+  }
+
+  Future<Set<String>> _loadFavouritePodcastGuids() async {
+    if (_queueSortOrder != QueueSortOrder.byPodcast) {
+      return const <String>{};
+    }
+
+    final subs = await repository.subscriptions();
+    return subs.where((p) => p.favourite && p.guid != null).map((p) => p.guid!).toSet();
   }
 
   @override
   Future<void> stop() async {
     final previous = _currentEpisode;
     _currentEpisode = null;
-    _requeueInterruptedEpisode(previous);
+    await _requeueInterruptedEpisode(previous);
     _updateQueueState();
     _updateEpisodeState();
     await podcastService.saveQueue(_queue);
@@ -773,7 +799,8 @@ class DefaultAudioPlayerService extends AudioPlayerService {
         }
       }
 
-      sortQueueEpisodes(_queue, _queueSortOrder);
+      final favouriteGuids = await _loadFavouritePodcastGuids();
+      sortQueueEpisodes(_queue, _queueSortOrder, favouritePodcastGuids: favouriteGuids);
       _updateQueueState();
       await podcastService.saveQueue(_queue);
     } finally {
@@ -1428,7 +1455,11 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
   }
 }
 
-void sortQueueEpisodes(List<Episode> episodes, QueueSortOrder sortOrder) {
+void sortQueueEpisodes(
+  List<Episode> episodes,
+  QueueSortOrder sortOrder, {
+  Set<String> favouritePodcastGuids = const <String>{},
+}) {
   final epoch = DateTime.fromMillisecondsSinceEpoch(0);
 
   episodes.sort((a, b) {
@@ -1439,6 +1470,11 @@ void sortQueueEpisodes(List<Episode> episodes, QueueSortOrder sortOrder) {
       case QueueSortOrder.newestFirst:
         return dateB.compareTo(dateA);
       case QueueSortOrder.byPodcast:
+        final favA = favouritePodcastGuids.contains(a.pguid);
+        final favB = favouritePodcastGuids.contains(b.pguid);
+        if (favA != favB) {
+          return favA ? -1 : 1;
+        }
         final podcastA = (a.podcast ?? '').toLowerCase();
         final podcastB = (b.podcast ?? '').toLowerCase();
         final podcastComparison = podcastA.compareTo(podcastB);

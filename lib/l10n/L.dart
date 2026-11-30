@@ -2441,6 +2441,36 @@ class L {
         );
   }
 
+  String get favourite_podcast_label {
+    return message('favourite_podcast_label') ??
+        Intl.message(
+          'Favourite',
+          name: 'favourite_podcast_label',
+          desc: 'Favourite podcast menu item label',
+          locale: localeName,
+        );
+  }
+
+  String get favourite_podcast_on_label {
+    return message('favourite_podcast_on_label') ??
+        Intl.message(
+          'On',
+          name: 'favourite_podcast_on_label',
+          desc: 'Label shown when podcast is marked as favourite',
+          locale: localeName,
+        );
+  }
+
+  String get favourite_podcast_off_label {
+    return message('favourite_podcast_off_label') ??
+        Intl.message(
+          'Off',
+          name: 'favourite_podcast_off_label',
+          desc: 'Label shown when podcast is not marked as favourite',
+          locale: localeName,
+        );
+  }
+
   String get settings_import_antennapod {
     return message('settings_import_antennapod') ??
         Intl.message(

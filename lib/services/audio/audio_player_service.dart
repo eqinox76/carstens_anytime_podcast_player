@@ -100,6 +100,9 @@ abstract class AudioPlayerService {
   /// Sort the up next queue
   Future<void> sortUpNext(QueueSortOrder sortOrder);
 
+  /// Re-apply the active queue sort order (e.g. after subscription settings change)
+  Future<void> refreshQueueSort();
+
   /// Call when the app is about to be suspended.
   Future<void> suspend();
 

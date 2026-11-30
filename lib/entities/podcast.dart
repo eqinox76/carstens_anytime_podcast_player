@@ -46,6 +46,9 @@ class Podcast {
   /// Maximum number of seconds that can be skipped at the beginning of an episode.
   static const int maxSkipBeginningSeconds = 120;
 
+  /// Default favourite/pinned state for a subscription.
+  static const bool defaultFavourite = false;
+
   /// Database ID
   int? id;
 
@@ -113,6 +116,9 @@ class Podcast {
   /// Number of seconds to skip at the beginning of an episode when starting from 0 (0 disables skipping).
   int skipBeginningSeconds;
 
+  /// Whether this subscription is marked as favourite (pinned first when sorting queue by podcast).
+  bool favourite;
+
   /// Total number of episodes for this podcast.
   @Transient()
   int episodeCount = 0;
@@ -139,6 +145,7 @@ class Podcast {
     this.newEpisodes = 0,
     this.autoDownloadCount = defaultAutoDownloadCount,
     this.skipBeginningSeconds = defaultSkipBeginningSeconds,
+    this.favourite = defaultFavourite,
     this.episodeCount = 0,
     this.persons,
     this.etag = '',
@@ -195,6 +202,7 @@ class Podcast {
       'newEpisodes': newEpisodes,
       'autoDownloadCount': autoDownloadCount,
       'skipBeginningSeconds': skipBeginningSeconds,
+      'favourite': favourite,
       'funding': (funding ?? <Funding>[]).map((funding) => funding.toMap()).toList(growable: false),
       'person': (persons ?? <Person>[]).map((persons) => persons.toMap()).toList(growable: false),
       'rssFeedLastUpdated': _rssFeedLastUpdated?.millisecondsSinceEpoch ?? DateTime(1970, 1, 1).millisecondsSinceEpoch,
@@ -276,6 +284,7 @@ class Podcast {
 
     final rawAutoDownloadCount = (podcast['autoDownloadCount'] as int?) ?? defaultAutoDownloadCount;
     final rawSkipBeginningSeconds = (podcast['skipBeginningSeconds'] as int?) ?? defaultSkipBeginningSeconds;
+    final favourite = (podcast['favourite'] as bool?) ?? defaultFavourite;
 
     return Podcast(
       id: key,
@@ -296,6 +305,7 @@ class Podcast {
       newEpisodes: (podcast['newEpisodes'] as int?) ?? 0,
       autoDownloadCount: rawAutoDownloadCount < 0 ? 0 : rawAutoDownloadCount,
       skipBeginningSeconds: rawSkipBeginningSeconds.clamp(0, maxSkipBeginningSeconds),
+      favourite: favourite,
       rssFeedLastUpdated: rssFeedLastUpdated,
       latestEpisodeDate: latestEpisodeDate,
       lastUpdated: lastUpdated,
