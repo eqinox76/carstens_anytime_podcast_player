@@ -11,8 +11,8 @@ import 'package:provider/provider.dart';
 
 /// This class is responsible for rendering the Up Next queue feature.
 ///
-/// The user can see the currently playing item and the current queue. The user can
-/// re-arrange items in the queue or remove individual items.
+/// The user can see the current queue, re-arrange items in the queue,
+/// or remove individual items.
 class UpNextView extends StatelessWidget {
   const UpNextView({super.key});
 
@@ -29,33 +29,12 @@ class UpNextView extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.start,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              if (snapshot.data!.playing != null)
-                Row(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16.0, 8.0, 24.0, 8.0),
-                      child: Text(
-                        L.of(context)!.now_playing_queue_label,
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
-                    ),
-                  ],
-                ),
-              if (snapshot.data!.playing != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(8.0, 8.0, 8.0, 0.0),
-                  child: EpisodeTile(
-                    key: const Key('detileplaying'),
-                    episode: snapshot.data!.playing!,
-                    playing: true,
-                  ),
-                ),
               Row(
                 mainAxisAlignment: MainAxisAlignment.start,
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16.0, 0.0, 8.0, 8.0),
+                    padding: const EdgeInsets.fromLTRB(16.0, 8.0, 8.0, 8.0),
                     child: Text(
                       L.of(context)!.playing_next_queue_label,
                       style: Theme.of(context).textTheme.titleLarge,
@@ -63,7 +42,7 @@ class UpNextView extends StatelessWidget {
                   ),
                   const Spacer(),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(4.0, 0.0, 16.0, 8.0),
+                    padding: const EdgeInsets.fromLTRB(4.0, 8.0, 16.0, 8.0),
                     child: Builder(builder: (context) {
                       final isEmpty = !snapshot.hasData || snapshot.data!.queue.isEmpty;
                       final sortOrder = snapshot.data?.sortOrder ?? QueueSortOrder.newestFirst;
@@ -138,11 +117,7 @@ class UpNextView extends StatelessWidget {
                             ),
                           );
                         },
-                        onReorder: (int oldIndex, int newIndex) {
-                          if (oldIndex < newIndex) {
-                            newIndex -= 1;
-                          }
-
+                        onReorderItem: (int oldIndex, int newIndex) {
                           queueBloc.queueEvent(QueueMoveEvent(
                             episode: snapshot.data!.queue[oldIndex],
                             oldIndex: oldIndex,
