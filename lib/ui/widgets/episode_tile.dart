@@ -29,12 +29,14 @@ class EpisodeTile extends StatelessWidget {
   final Episode episode;
   final bool playing;
   final bool queued;
+  final int? reorderIndex;
 
   const EpisodeTile({
     super.key,
     required this.episode,
     this.playing = false,
     this.queued = false,
+    this.reorderIndex,
   });
 
   @override
@@ -58,6 +60,7 @@ class EpisodeTile extends StatelessWidget {
         episode: episode,
         playing: playing,
         queued: queued,
+        reorderIndex: reorderIndex,
       );
     }
   }
@@ -74,12 +77,14 @@ class ExpandableEpisodeTile extends StatefulWidget {
   final Episode episode;
   final bool playing;
   final bool queued;
+  final int? reorderIndex;
 
   const ExpandableEpisodeTile({
     super.key,
     required this.episode,
     this.playing = false,
     this.queued = false,
+    this.reorderIndex,
   });
 
   @override
@@ -101,6 +106,14 @@ class _ExpandableEpisodeTileState extends State<ExpandableEpisodeTile> {
         widget.episode.downloadState == DownloadState.downloading ||
         widget.episode.downloadState == DownloadState.queued;
 
+    final transportControls = Opacity(
+      opacity: widget.episode.played ? 0.5 : 1.0,
+      child: EpisodeTransportControls(
+        episode: widget.episode,
+        queued: widget.queued,
+      ),
+    );
+
     return ExpansionTile(
       tilePadding: const EdgeInsets.fromLTRB(16.0, 0.0, 8.0, 0.0),
       key: Key('PT${widget.episode.guid}'),
@@ -109,13 +122,21 @@ class _ExpandableEpisodeTileState extends State<ExpandableEpisodeTile> {
           expanded = isExpanded;
         });
       },
-      trailing: Opacity(
-        opacity: widget.episode.played ? 0.5 : 1.0,
-        child: EpisodeTransportControls(
-          episode: widget.episode,
-          queued: widget.queued,
-        ),
-      ),
+      trailing: widget.reorderIndex != null
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                transportControls,
+                ReorderableDragStartListener(
+                  index: widget.reorderIndex!,
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 4.0, vertical: 12.0),
+                    child: Icon(Icons.drag_handle),
+                  ),
+                ),
+              ],
+            )
+          : transportControls,
       leading: ExcludeSemantics(
         child: Stack(
           alignment: Alignment.bottomLeft,

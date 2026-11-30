@@ -5,16 +5,14 @@
 import 'package:anytime/bloc/podcast/queue_bloc.dart';
 import 'package:anytime/l10n/L.dart';
 import 'package:anytime/state/queue_event_state.dart';
-import 'package:anytime/ui/widgets/action_text.dart';
-import 'package:anytime/ui/widgets/draggable_episode_tile.dart';
+import 'package:anytime/ui/widgets/episode_tile.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_dialogs/flutter_dialogs.dart';
 import 'package:provider/provider.dart';
 
 /// This class is responsible for rendering the Up Next queue feature.
 ///
 /// The user can see the currently playing item and the current queue. The user can
-/// re-arrange items in the queue, remove individual items or completely clear the queue.
+/// re-arrange items in the queue or remove individual items.
 class UpNextView extends StatelessWidget {
   const UpNextView({super.key});
 
@@ -46,10 +44,10 @@ class UpNextView extends StatelessWidget {
               if (snapshot.data!.playing != null)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(8.0, 8.0, 8.0, 0.0),
-                  child: DraggableEpisodeTile(
+                  child: EpisodeTile(
                     key: const Key('detileplaying'),
                     episode: snapshot.data!.playing!,
-                    draggable: false,
+                    playing: true,
                   ),
                 ),
               Row(
@@ -65,7 +63,7 @@ class UpNextView extends StatelessWidget {
                   ),
                   const Spacer(),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(4.0, 0.0, 4.0, 8.0),
+                    padding: const EdgeInsets.fromLTRB(4.0, 0.0, 16.0, 8.0),
                     child: Builder(builder: (context) {
                       final isEmpty = !snapshot.hasData || snapshot.data!.queue.isEmpty;
                       final sortOrder = snapshot.data?.sortOrder ?? QueueSortOrder.newestFirst;
@@ -97,66 +95,6 @@ class UpNextView extends StatelessWidget {
                         ),
                       );
                     }),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(4.0, 0.0, 16.0, 8.0),
-                    child: TextButton(
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      onPressed: snapshot.hasData && snapshot.data!.queue.isEmpty
-                          ? null
-                          : () {
-                              showPlatformDialog<void>(
-                                context: context,
-                                useRootNavigator: false,
-                                builder: (_) => BasicDialogAlert(
-                                  title: Text(
-                                    L.of(context)!.queue_clear_label_title,
-                                  ),
-                                  content: Text(L.of(context)!.queue_clear_label),
-                                  actions: <Widget>[
-                                    BasicDialogAction(
-                                      title: ActionText(
-                                        L.of(context)!.cancel_button_label,
-                                      ),
-                                      onPressed: () {
-                                        Navigator.pop(context);
-                                      },
-                                    ),
-                                    BasicDialogAction(
-                                      title: ActionText(
-                                        Theme.of(context).platform == TargetPlatform.iOS
-                                            ? L.of(context)!.queue_clear_button_label.toUpperCase()
-                                            : L.of(context)!.queue_clear_button_label,
-                                      ),
-                                      iosIsDefaultAction: true,
-                                      iosIsDestructiveAction: true,
-                                      onPressed: () {
-                                        queueBloc.queueEvent(QueueClearEvent());
-                                        Navigator.pop(context);
-                                      },
-                                    ),
-                                  ],
-                                ),
-                              );
-                            },
-                      child: snapshot.hasData && snapshot.data!.queue.isEmpty
-                          ? Text(
-                              L.of(context)!.clear_queue_button_label,
-                              style: Theme.of(context).textTheme.titleSmall!.copyWith(
-                                    fontSize: 12.0,
-                                    color: Theme.of(context).disabledColor,
-                                  ),
-                            )
-                          : Text(
-                              L.of(context)!.clear_queue_button_label,
-                              style: Theme.of(context).textTheme.titleSmall!.copyWith(
-                                    fontSize: 12.0,
-                                    color: Theme.of(context).primaryColor,
-                                  ),
-                            ),
-                    ),
                   ),
                 ],
               ),
@@ -192,11 +130,11 @@ class UpNextView extends StatelessWidget {
                             onDismissed: (direction) {
                               queueBloc.queueEvent(QueueRemoveEvent(episode: snapshot.data!.queue[index]));
                             },
-                            child: DraggableEpisodeTile(
+                            child: EpisodeTile(
                               key: ValueKey('tilequeue${snapshot.data!.queue[index].guid}'),
-                              index: index,
                               episode: snapshot.data!.queue[index],
-                              playable: true,
+                              queued: true,
+                              reorderIndex: index,
                             ),
                           );
                         },

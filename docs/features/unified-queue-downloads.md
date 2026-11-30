@@ -13,9 +13,9 @@ Unifies the playback **Queue** and **Downloads** into a single 1:1 concept (`Dow
   - Queued items that are `queued` or `downloading` display a progress bar in `UpNextView`.
 - **Background Auto-Download (`AutoDownloadService`):**
   - Continues to run on Wi-Fi (when Battery Saver is off) during feed refreshes using `queueAfterDownload = true`, so background auto-downloads enter the queue once 100% downloaded.
-- **Remove from Queue & Clear Queue:**
+- **Remove from Queue:**
   - Removing a single episode (`QueueRemoveEvent`) is immediate (no confirmation dialog): it removes the item from `_queue`, cancels any active `FlutterDownloader` task, and deletes local files via `PodcastService.deleteDownload`.
-  - Clearing the queue (`QueueClearEvent`, after confirmation) clears `_queue` and runs `deleteDownload` for every queued episode.
+  - The **Clear Queue** button is removed from `UpNextView`; episodes are removed individually via swipe-to-dismiss or the tile's queue controls.
   - `deleteDownload` marks deleted/cancelled episodes as played when *Mark deleted episodes as played* is enabled (default `true`) or `podcast.autoDownloadCount > 0`, preventing auto-download loops.
 - **Direct Streaming & Displaced Now Playing:**
   - Tapping **Play** on an unqueued episode still streams immediately without forcing a download.
@@ -33,6 +33,10 @@ Unifies the playback **Queue** and **Downloads** into a single 1:1 concept (`Dow
   - Tabs are **Library**, **Discover**, and **Queue** (`Icons.queue_music`), replacing **Downloads**.
   - Removes the top-bar Queue icon, `UpNextPage`, `lib/ui/library/downloads.dart`, and unused `lib/ui/library/episodes.dart`.
   - Renders `UpNextView` with a standard `AppBar` on tab `2` to avoid `CustomScrollView` / `ReorderableListView` scroll conflicts.
+- **Queue View (`lib/ui/podcast/up_next_view.dart`):**
+  - Removes the **Clear Queue** button and confirmation dialog from the **Playing Next** header, keeping the sort toggle (`Newest first` / `By podcast`).
+  - Reuses `EpisodeTile` (removing `DraggableEpisodeTile`) for both **Now Playing** and **Playing Next** entries, providing the same expandable description, 3-button action row, `PlayControl`, and `QueueControl` as the podcast view.
+  - Passes an optional `reorderIndex` to `EpisodeTile` / `ExpandableEpisodeTile` to render a `ReorderableDragStartListener` (`Icons.drag_handle`) alongside `EpisodeTransportControls` inside `ReorderableListView.builder`.
 - **Unified Episode Controls (`lib/ui/podcast/transport_controls.dart`, `lib/ui/widgets/episode_tile.dart`, `lib/ui/podcast/episode_details.dart`):**
   - Replaces `DownloadControl` and duplicate **Delete** buttons with a single **Queue** action (`QueueControl` on collapsed tiles; 3 actions on expanded tiles and details toolbar):
     - *Unqueued:* `playlist_add` → mobile-data check, add to queue, start download.
@@ -49,3 +53,4 @@ Unifies the playback **Queue** and **Downloads** into a single 1:1 concept (`Dow
   - **Sembast persistence:** Existing `_episodeStore` and `_queueStore` schemas are unchanged; startup reconciliation safely adopts pre-existing unqueued downloads.
   - **Android audio focus:** `AudioService` / `_DefaultAudioPlayerHandler` focus handling is unchanged.
   - **Dependencies:** Zero new packages added.
+
