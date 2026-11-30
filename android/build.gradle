@@ -21,8 +21,11 @@ subprojects {
 subprojects {
     afterEvaluate { project ->
         if (project.plugins.hasPlugin("com.android.library")) {
-            project.android {
-                compileSdk 36
+            def appCompileSdk = rootProject.project(':app').android.compileSdk
+            if (appCompileSdk != null && (project.android.compileSdk == null || project.android.compileSdk < appCompileSdk)) {
+                project.android {
+                    compileSdk appCompileSdk
+                }
             }
         }
     }
