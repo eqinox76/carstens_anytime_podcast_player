@@ -66,6 +66,9 @@ class PodcastBloc extends Bloc {
   /// Receives per-subscription auto-download episode count updates.
   final PublishSubject<int> _autoDownloadCount = PublishSubject<int>();
 
+  /// Receives per-subscription skip-beginning seconds updates.
+  final PublishSubject<int> _skipBeginningSeconds = PublishSubject<int>();
+
   /// Receives episode search events.
   final BehaviorSubject<String> _podcastSearchEvent = BehaviorSubject<String>();
 
@@ -107,6 +110,9 @@ class PodcastBloc extends Bloc {
     /// Listen to per-subscription auto-download count updates
     _listenAutoDownloadCount();
 
+    /// Listen to per-subscription skip-beginning seconds updates
+    _listenSkipBeginningSeconds();
+
     /// Listen for episode search requests
     _listenPodcastSearchEvents();
 
@@ -139,6 +145,7 @@ class PodcastBloc extends Bloc {
     _episodesStream.close();
     _podcastEvent.close();
     _autoDownloadCount.close();
+    _skipBeginningSeconds.close();
     downloadService.dispose();
     super.dispose();
   }
@@ -434,6 +441,16 @@ class PodcastBloc extends Bloc {
     });
   }
 
+  void _listenSkipBeginningSeconds() {
+    _skipBeginningSeconds.listen((seconds) async {
+      if (_podcast != null && _podcast!.subscribed) {
+        _podcast!.skipBeginningSeconds = seconds.clamp(0, Podcast.maxSkipBeginningSeconds);
+        _podcast = await podcastService.save(_podcast!, withEpisodes: false);
+        _podcastStream.add(BlocPopulatedState<Podcast>(results: _podcast));
+      }
+    });
+  }
+
   void _refreshFeeds() {
     podcastService.refreshFeeds(manual: true).then((_) {
       podcastService.subscriptions().then((subscriptions) {
@@ -465,6 +482,8 @@ class PodcastBloc extends Bloc {
   void Function(PodcastEvent) get podcastEvent => _podcastEvent.add;
 
   void Function(int) get autoDownloadCount => _autoDownloadCount.add;
+
+  void Function(int) get skipBeginningSeconds => _skipBeginningSeconds.add;
 
   void Function(String) get podcastSearchEvent => _podcastSearchEvent.add;
 

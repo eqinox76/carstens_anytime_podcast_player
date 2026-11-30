@@ -40,6 +40,12 @@ class Podcast {
   /// Default number of oldest unplayed, unstarted episodes to auto-download per subscription.
   static const int defaultAutoDownloadCount = 5;
 
+  /// Default number of seconds to skip at the beginning of an episode (0 disables skipping).
+  static const int defaultSkipBeginningSeconds = 0;
+
+  /// Maximum number of seconds that can be skipped at the beginning of an episode.
+  static const int maxSkipBeginningSeconds = 120;
+
   /// Database ID
   int? id;
 
@@ -104,6 +110,9 @@ class Podcast {
   /// Number of oldest unplayed, unstarted episodes to auto-download (0 disables auto-download).
   int autoDownloadCount;
 
+  /// Number of seconds to skip at the beginning of an episode when starting from 0 (0 disables skipping).
+  int skipBeginningSeconds;
+
   /// Total number of episodes for this podcast.
   @Transient()
   int episodeCount = 0;
@@ -129,6 +138,7 @@ class Podcast {
     this.episodes = const <Episode>[],
     this.newEpisodes = 0,
     this.autoDownloadCount = defaultAutoDownloadCount,
+    this.skipBeginningSeconds = defaultSkipBeginningSeconds,
     this.episodeCount = 0,
     this.persons,
     this.etag = '',
@@ -184,6 +194,7 @@ class Podcast {
       'sort': sort.id,
       'newEpisodes': newEpisodes,
       'autoDownloadCount': autoDownloadCount,
+      'skipBeginningSeconds': skipBeginningSeconds,
       'funding': (funding ?? <Funding>[]).map((funding) => funding.toMap()).toList(growable: false),
       'person': (persons ?? <Person>[]).map((persons) => persons.toMap()).toList(growable: false),
       'rssFeedLastUpdated': _rssFeedLastUpdated?.millisecondsSinceEpoch ?? DateTime(1970, 1, 1).millisecondsSinceEpoch,
@@ -264,6 +275,7 @@ class Podcast {
     }
 
     final rawAutoDownloadCount = (podcast['autoDownloadCount'] as int?) ?? defaultAutoDownloadCount;
+    final rawSkipBeginningSeconds = (podcast['skipBeginningSeconds'] as int?) ?? defaultSkipBeginningSeconds;
 
     return Podcast(
       id: key,
@@ -283,6 +295,7 @@ class Podcast {
       subscribedDate: sd,
       newEpisodes: (podcast['newEpisodes'] as int?) ?? 0,
       autoDownloadCount: rawAutoDownloadCount < 0 ? 0 : rawAutoDownloadCount,
+      skipBeginningSeconds: rawSkipBeginningSeconds.clamp(0, maxSkipBeginningSeconds),
       rssFeedLastUpdated: rssFeedLastUpdated,
       latestEpisodeDate: latestEpisodeDate,
       lastUpdated: lastUpdated,

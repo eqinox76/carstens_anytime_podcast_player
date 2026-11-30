@@ -53,18 +53,23 @@ class _TestAudioHandler extends BaseAudioHandler {
 
 class _FakeRepository implements Repository {
   final Map<String, Episode> episodesByGuid = <String, Episode>{};
+  final Map<String, Podcast> podcastsByGuid = <String, Podcast>{};
   final List<Episode> downloads;
   final StreamController<EpisodeState> _episodeController = StreamController<EpisodeState>.broadcast(sync: true);
 
   _FakeRepository({
     List<Episode>? episodes,
     List<Episode>? downloads,
+    List<Podcast>? podcasts,
   }) : downloads = downloads ?? <Episode>[] {
     for (final ep in episodes ?? const <Episode>[]) {
       episodesByGuid[ep.guid] = ep;
     }
     for (final ep in this.downloads) {
       episodesByGuid[ep.guid] = ep;
+    }
+    for (final pod in podcasts ?? const <Podcast>[]) {
+      podcastsByGuid[pod.guid!] = pod;
     }
   }
 
@@ -73,6 +78,9 @@ class _FakeRepository implements Repository {
 
   @override
   Future<List<Episode>> findDownloads() async => List<Episode>.from(downloads);
+
+  @override
+  Future<Podcast?> findPodcastByGuid(String guid) async => podcastsByGuid[guid];
 
   @override
   Future<Episode?> findEpisodeByGuid(String guid) async => episodesByGuid[guid];
@@ -484,6 +492,45 @@ void main() {
       expect(service.nowPlaying, isNull);
       expect(podcastService.savedQueue.map((e) => e.guid).toList(), ['b-1']);
       expect(podcastService.deletedDownloads.map((e) => e.guid).toSet(), {'a-1', 'a-2'});
+    });
+
+    test('playEpisode applies skipBeginningSeconds only when episode position is 0', () async {
+      final podcast = Podcast(
+        guid: 'p-skip',
+        url: 'https://example.com/feed.xml',
+        link: 'https://example.com',
+        title: 'Skip Pod',
+        skipBeginningSeconds: 40,
+      );
+      final freshEpisode = _ep('fresh', podcast: 'Skip Pod')..pguid = 'p-skip';
+      final resumedEpisode = _ep('resumed', podcast: 'Skip Pod')
+        ..pguid = 'p-skip'
+        ..position = 12000;
+
+      final repository = _FakeRepository(
+        episodes: [freshEpisode, resumedEpisode],
+        podcasts: [podcast],
+      );
+      final podcastService = _FakePodcastService(repository: repository);
+      final audioHandler = _TestAudioHandler();
+      final service = DefaultAudioPlayerService(
+        repository: repository,
+        settingsService: MockSettingsService(),
+        podcastService: podcastService,
+        downloadService: _FakeDownloadService(),
+        audioHandler: audioHandler,
+      );
+
+      await service.queueState.first;
+      await service.playEpisode(episode: freshEpisode);
+
+      expect(freshEpisode.position, 40000);
+      expect(audioHandler.mediaItem.value?.extras?['position'], 40000);
+
+      await service.playEpisode(episode: resumedEpisode);
+
+      expect(resumedEpisode.position, 12000);
+      expect(audioHandler.mediaItem.value?.extras?['position'], 12000);
     });
   });
 }

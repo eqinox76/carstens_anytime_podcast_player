@@ -2411,6 +2411,36 @@ class L {
         );
   }
 
+  String get skip_beginning_label {
+    return message('skip_beginning_label') ??
+        Intl.message(
+          'Skip beginning',
+          name: 'skip_beginning_label',
+          desc: 'Skip beginning menu item and dialog title',
+          locale: localeName,
+        );
+  }
+
+  String get skip_beginning_off_label {
+    return message('skip_beginning_off_label') ??
+        Intl.message(
+          'Off',
+          name: 'skip_beginning_off_label',
+          desc: 'Label shown when skip beginning is disabled',
+          locale: localeName,
+        );
+  }
+
+  String get skip_beginning_subtitle {
+    return message('skip_beginning_subtitle') ??
+        Intl.message(
+          'Skip the first seconds when starting an episode from the beginning',
+          name: 'skip_beginning_subtitle',
+          desc: 'Subtitle explaining per-subscription skip beginning behaviour',
+          locale: localeName,
+        );
+  }
+
   String get settings_import_antennapod {
     return message('settings_import_antennapod') ??
         Intl.message(

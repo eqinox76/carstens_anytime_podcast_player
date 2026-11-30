@@ -296,6 +296,15 @@ class DefaultAudioPlayerService extends AudioPlayerService {
       _currentEpisode = episode;
       _currentEpisode!.played = false;
 
+      if (_currentEpisode!.position == 0 &&
+          _currentEpisode!.pguid != null &&
+          _currentEpisode!.pguid!.isNotEmpty) {
+        final podcast = await repository.findPodcastByGuid(_currentEpisode!.pguid!);
+        if (podcast != null && podcast.skipBeginningSeconds > 0) {
+          _currentEpisode!.position = podcast.skipBeginningSeconds * 1000;
+        }
+      }
+
       /// Update the state of the queue.
       _updateQueueState();
       _updateEpisodeState();

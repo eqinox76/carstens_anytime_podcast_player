@@ -8,6 +8,7 @@ import 'package:anytime/entities/podcast.dart';
 import 'package:anytime/l10n/L.dart';
 import 'package:anytime/state/bloc_state.dart';
 import 'package:anytime/ui/widgets/auto_download_dialog.dart';
+import 'package:anytime/ui/widgets/skip_beginning_dialog.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -136,6 +137,21 @@ class _MaterialPodcastMenu extends StatelessWidget {
                     ],
                   ),
                 ),
+                PopupMenuItem<String>(
+                  value: 'skipbeginning',
+                  enabled: currentPodcast.subscribed,
+                  child: Row(
+                    children: [
+                      const Padding(
+                        padding: EdgeInsets.only(right: 8.0),
+                        child: Icon(Icons.fast_forward_outlined, size: 18.0),
+                      ),
+                      Text(
+                        '${L.of(context)!.skip_beginning_label} (${currentPodcast.skipBeginningSeconds == 0 ? L.of(context)!.skip_beginning_off_label : '${currentPodcast.skipBeginningSeconds}s'})',
+                      ),
+                    ],
+                  ),
+                ),
                 const PopupMenuDivider(),
                 PopupMenuItem<String>(
                   value: 'sharepod',
@@ -199,6 +215,21 @@ class _MaterialPodcastMenu extends StatelessWidget {
 
       if (result != null) {
         bloc.autoDownloadCount(result);
+      }
+    } else if (value == 'skipbeginning') {
+      if (!context.mounted) {
+        return;
+      }
+
+      final result = await showDialog<int>(
+        context: context,
+        builder: (_) => SkipBeginningDialog(
+          initialSeconds: currentPodcast.skipBeginningSeconds,
+        ),
+      );
+
+      if (result != null) {
+        bloc.skipBeginningSeconds(result);
       }
     } else if (value == 'web') {
       final uri = Uri.parse(podcast.link!);
@@ -293,6 +324,31 @@ class _CupertinoContextMenu extends StatelessWidget {
                         },
                         child: Text(
                           '${L.of(sheetContext)!.auto_download_label} (${currentPodcast.autoDownloadCount == 0 ? L.of(sheetContext)!.auto_download_off_label : currentPodcast.autoDownloadCount})',
+                        ),
+                      ),
+                    if (currentPodcast.subscribed)
+                      CupertinoActionSheetAction(
+                        isDefaultAction: true,
+                        onPressed: () async {
+                          Navigator.pop(sheetContext, 'Cancel');
+
+                          if (!context.mounted) {
+                            return;
+                          }
+
+                          final result = await showDialog<int>(
+                            context: context,
+                            builder: (_) => SkipBeginningDialog(
+                              initialSeconds: currentPodcast.skipBeginningSeconds,
+                            ),
+                          );
+
+                          if (result != null) {
+                            bloc.skipBeginningSeconds(result);
+                          }
+                        },
+                        child: Text(
+                          '${L.of(sheetContext)!.skip_beginning_label} (${currentPodcast.skipBeginningSeconds == 0 ? L.of(sheetContext)!.skip_beginning_off_label : '${currentPodcast.skipBeginningSeconds}s'})',
                         ),
                       ),
                     CupertinoActionSheetAction(
