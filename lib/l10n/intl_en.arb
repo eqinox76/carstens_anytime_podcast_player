@@ -593,6 +593,13 @@
     "placeholders_order": [],
     "placeholders": {}
   },
+  "podcast_label": "Podcast",
+  "@podcast_label": {
+    "description": "Go to podcast label",
+    "type": "text",
+    "placeholders_order": [],
+    "placeholders": {}
+  },
   "queue_add_label": "Add",
   "@queue_add_label": {
     "description": "Queue add label",

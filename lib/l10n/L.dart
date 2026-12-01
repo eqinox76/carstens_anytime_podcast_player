@@ -1017,6 +1017,16 @@ class L {
         );
   }
 
+  String get podcast_label {
+    return message('podcast_label') ??
+        Intl.message(
+          'Podcast',
+          name: 'podcast_label',
+          desc: 'Go to podcast label',
+          locale: localeName,
+        );
+  }
+
   String get queue_add_label {
     return message('queue_add_label') ??
         Intl.message(

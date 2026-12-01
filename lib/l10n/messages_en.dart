@@ -153,6 +153,7 @@ class MessageLookup extends MessageLookupByLibrary {
     'mark_unplayed_label': MessageLookupByLibrary.simpleMessage('Mark Unplayed'),
     'minimise_player_window_button_label': MessageLookupByLibrary.simpleMessage('Minimise player window'),
     'more_label': MessageLookupByLibrary.simpleMessage('More'),
+    'podcast_label': MessageLookupByLibrary.simpleMessage('Podcast'),
     'new_episodes_label': MessageLookupByLibrary.simpleMessage('New episodes are available'),
     'new_episodes_view_now_label': MessageLookupByLibrary.simpleMessage('VIEW NOW'),
     'no_downloads_message': MessageLookupByLibrary.simpleMessage('You do not have any downloaded episodes'),

@@ -4,6 +4,7 @@
 
 import 'package:anytime/bloc/podcast/audio_bloc.dart';
 import 'package:anytime/bloc/podcast/episode_bloc.dart';
+import 'package:anytime/bloc/podcast/podcast_bloc.dart';
 import 'package:anytime/bloc/podcast/queue_bloc.dart';
 import 'package:anytime/bloc/settings/settings_bloc.dart';
 import 'package:anytime/entities/app_settings.dart';
@@ -14,9 +15,11 @@ import 'package:anytime/services/audio/audio_player_service.dart';
 import 'package:anytime/state/queue_event_state.dart';
 import 'package:anytime/ui/podcast/episode_details.dart';
 import 'package:anytime/ui/podcast/now_playing.dart';
+import 'package:anytime/ui/podcast/podcast_details.dart';
 import 'package:anytime/ui/podcast/transport_controls.dart';
 import 'package:anytime/ui/widgets/action_text.dart';
 import 'package:anytime/ui/widgets/tile_image.dart';
+import 'package:collection/collection.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -93,6 +96,40 @@ class ExpandableEpisodeTile extends StatefulWidget {
 
 class _ExpandableEpisodeTileState extends State<ExpandableEpisodeTile> {
   bool expanded = false;
+
+  void _openDetails(BuildContext context, ThemeData theme) {
+    showModalBottomSheet<void>(
+      barrierLabel: L.of(context)!.scrim_episode_details_selector,
+      context: context,
+      backgroundColor: theme.bottomAppBarTheme.color,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.only(
+          topLeft: Radius.circular(10.0),
+          topRight: Radius.circular(10.0),
+        ),
+      ),
+      builder: (context) => EpisodeDetails(episode: widget.episode),
+    );
+  }
+
+  /// Opens the subscribed podcast this episode belongs to, including its settings.
+  Future<void> _openPodcast(BuildContext context) async {
+    final podcastBloc = Provider.of<PodcastBloc>(context, listen: false);
+    final navigator = Navigator.of(context);
+    final subscriptions = await podcastBloc.subscriptions.first;
+    final podcast = subscriptions.firstWhereOrNull((p) => p.guid == widget.episode.pguid);
+
+    if (podcast == null) return;
+
+    await navigator.push(
+      MaterialPageRoute<void>(
+        settings: const RouteSettings(name: 'podcastdetails'),
+        builder: (context) => PodcastDetails(podcast, podcastBloc),
+      ),
+    );
+    podcastBloc.podcastEvent(PodcastEvent.reloadSubscriptions);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -182,15 +219,18 @@ class _ExpandableEpisodeTileState extends State<ExpandableEpisodeTile> {
               horizontal: 16.0,
               vertical: 4.0,
             ),
-            child: Text(
-              widget.episode.descriptionText!,
-              overflow: TextOverflow.ellipsis,
-              softWrap: false,
-              maxLines: 5,
-              style: Theme.of(context).textTheme.bodyLarge!.copyWith(
-                    fontSize: 14,
-                    fontWeight: FontWeight.normal,
-                  ),
+            child: InkWell(
+              onTap: () => _openDetails(context, theme),
+              child: Text(
+                widget.episode.descriptionText!,
+                overflow: TextOverflow.ellipsis,
+                softWrap: false,
+                maxLines: 5,
+                style: Theme.of(context).textTheme.bodyLarge!.copyWith(
+                      fontSize: 14,
+                      fontWeight: FontWeight.normal,
+                    ),
+              ),
             ),
           ),
         ),
@@ -281,24 +321,7 @@ class _ExpandableEpisodeTileState extends State<ExpandableEpisodeTile> {
                     padding: EdgeInsets.zero,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(0.0)),
                   ),
-                  onPressed: () {
-                    showModalBottomSheet<void>(
-                        barrierLabel: L.of(context)!.scrim_episode_details_selector,
-                        context: context,
-                        backgroundColor: theme.bottomAppBarTheme.color,
-                        isScrollControlled: true,
-                        shape: const RoundedRectangleBorder(
-                          borderRadius: BorderRadius.only(
-                            topLeft: Radius.circular(10.0),
-                            topRight: Radius.circular(10.0),
-                          ),
-                        ),
-                        builder: (context) {
-                          return EpisodeDetails(
-                            episode: widget.episode,
-                          );
-                        });
-                  },
+                  onPressed: widget.episode.pguid == null ? null : () => _openPodcast(context),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.center,
@@ -311,7 +334,7 @@ class _ExpandableEpisodeTileState extends State<ExpandableEpisodeTile> {
                         padding: EdgeInsets.symmetric(vertical: 2.0),
                       ),
                       Text(
-                        L.of(context)!.more_label,
+                        L.of(context)!.podcast_label,
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                           fontWeight: FontWeight.normal,
