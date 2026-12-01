@@ -45,6 +45,8 @@ class MessageLookup extends MessageLookupByLibrary {
 
   static m11(weeks) => "${Intl.plural(weeks, one: '1w ago', other: '${weeks}w ago')}";
 
+  static m19(count) => "${count} episodes will be marked as played";
+
   static m12(episodes) => "${Intl.plural(episodes, one: '1 new episode', other: '${episodes} new episodes')}";
 
   static m13(episodes) => "${Intl.plural(episodes, one: '1 unplayed episode', other: '${episodes} unplayed episodes')}";
@@ -149,11 +151,14 @@ class MessageLookup extends MessageLookupByLibrary {
     'library_sort_unplayed_count_label': MessageLookupByLibrary.simpleMessage('Unplayed episodes'),
     'mark_episodes_not_played_label': MessageLookupByLibrary.simpleMessage('Mark all episodes as unplayed'),
     'mark_episodes_played_label': MessageLookupByLibrary.simpleMessage('Mark all episodes as played'),
+    'mark_episodes_played_until_label': MessageLookupByLibrary.simpleMessage('Mark episodes played until...'),
     'mark_played_label': MessageLookupByLibrary.simpleMessage('Mark Played'),
+    'mark_played_until_count_label': m19,
+    'mark_played_until_pick_date_label': MessageLookupByLibrary.simpleMessage('Pick cutoff date'),
+    'mark_played_until_search_hint': MessageLookupByLibrary.simpleMessage('Filter episodes (title, number, or YYYY-MM-DD)'),
     'mark_unplayed_label': MessageLookupByLibrary.simpleMessage('Mark Unplayed'),
     'minimise_player_window_button_label': MessageLookupByLibrary.simpleMessage('Minimise player window'),
     'more_label': MessageLookupByLibrary.simpleMessage('More'),
-    'podcast_label': MessageLookupByLibrary.simpleMessage('Podcast'),
     'new_episodes_label': MessageLookupByLibrary.simpleMessage('New episodes are available'),
     'new_episodes_view_now_label': MessageLookupByLibrary.simpleMessage('VIEW NOW'),
     'no_downloads_message': MessageLookupByLibrary.simpleMessage('You do not have any downloaded episodes'),
@@ -181,6 +186,7 @@ class MessageLookup extends MessageLookupByLibrary {
     'podcast_context_queue_latest_episode_label': MessageLookupByLibrary.simpleMessage('Queue latest episode'),
     'podcast_context_queue_next_episode_label': MessageLookupByLibrary.simpleMessage('Queue next unplayed episode'),
     'podcast_funding_dialog_header': MessageLookupByLibrary.simpleMessage('Podcast Funding'),
+    'podcast_label': MessageLookupByLibrary.simpleMessage('Podcast'),
     'podcast_options_overflow_menu_semantic_label': MessageLookupByLibrary.simpleMessage('Options menu'),
     'queue_add_label': MessageLookupByLibrary.simpleMessage('Add'),
     'queue_clear_button_label': MessageLookupByLibrary.simpleMessage('Clear'),

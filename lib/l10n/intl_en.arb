@@ -228,6 +228,32 @@
     "type": "text",
     "placeholders": {}
   },
+  "mark_episodes_played_until_label": "Mark episodes played until...",
+  "@mark_episodes_played_until_label": {
+    "description": "Mark episodes played until menu item",
+    "type": "text",
+    "placeholders": {}
+  },
+  "mark_played_until_pick_date_label": "Pick cutoff date",
+  "@mark_played_until_pick_date_label": {
+    "description": "Button label to pick cutoff date for mark played until",
+    "type": "text",
+    "placeholders": {}
+  },
+  "mark_played_until_search_hint": "Filter episodes (title, number, or YYYY-MM-DD)",
+  "@mark_played_until_search_hint": {
+    "description": "Search hint in mark played until dialog",
+    "type": "text",
+    "placeholders": {}
+  },
+  "mark_played_until_count_label": "{count} episodes will be marked as played",
+  "@mark_played_until_count_label": {
+    "description": "Count of episodes that will be marked as played",
+    "type": "text",
+    "placeholders": {
+      "count": {}
+    }
+  },
   "stop_download_confirmation": "Are you sure you wish to stop this download and delete the episode?",
   "@stop_download_confirmation": {
     "description": "User is asked to confirm when they wish to stop the active download.",

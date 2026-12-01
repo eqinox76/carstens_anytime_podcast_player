@@ -37,6 +37,49 @@ enum PodcastEvent {
   episodeSortAlphabeticalDescending,
 }
 
+/// Defines a cutoff for marking episodes as played up to and including a date or episode.
+class MarkPlayedUntilCutoff {
+  final DateTime? date;
+  final Episode? episode;
+
+  const MarkPlayedUntilCutoff.byDate(DateTime this.date) : episode = null;
+
+  const MarkPlayedUntilCutoff.byEpisode(Episode this.episode) : date = null;
+}
+
+/// Returns the subset of [episodes] that are unplayed and fall on or before [cutoff].
+List<Episode> filterEpisodesPlayedUntil(
+  List<Episode> episodes,
+  MarkPlayedUntilCutoff cutoff,
+) {
+  if (cutoff.episode != null) {
+    final target = cutoff.episode!;
+    final targetDate = target.publicationDate;
+
+    return episodes.where((e) {
+      if (e.played) return false;
+      if (e.guid == target.guid) return true;
+      if (targetDate != null && e.publicationDate != null) {
+        return !e.publicationDate!.isAfter(targetDate);
+      }
+      return false;
+    }).toList();
+  }
+
+  if (cutoff.date != null) {
+    final d = cutoff.date!;
+    final endOfDay = DateTime(d.year, d.month, d.day, 23, 59, 59, 999);
+
+    return episodes.where((e) {
+      if (e.played) return false;
+      final pub = e.publicationDate?.toLocal();
+      return pub != null && !pub.isAfter(endOfDay);
+    }).toList();
+  }
+
+  return const <Episode>[];
+}
+
 /// This BLoC provides access to the details of a given Podcast.
 ///
 /// It takes a feed URL and creates a [Podcast] instance. There are several listeners that
@@ -71,6 +114,9 @@ class PodcastBloc extends Bloc {
 
   /// Receives per-subscription favourite/pinned state updates.
   final PublishSubject<bool> _favourite = PublishSubject<bool>();
+
+  /// Receives mark-played-until cutoff requests.
+  final PublishSubject<MarkPlayedUntilCutoff> _markPlayedUntil = PublishSubject<MarkPlayedUntilCutoff>();
 
   /// Receives episode search events.
   final BehaviorSubject<String> _podcastSearchEvent = BehaviorSubject<String>();
@@ -119,6 +165,9 @@ class PodcastBloc extends Bloc {
     /// Listen to per-subscription favourite updates
     _listenFavourite();
 
+    /// Listen to mark-played-until cutoff updates
+    _listenMarkPlayedUntil();
+
     /// Listen for episode search requests
     _listenPodcastSearchEvents();
 
@@ -153,6 +202,7 @@ class PodcastBloc extends Bloc {
     _autoDownloadCount.close();
     _skipBeginningSeconds.close();
     _favourite.close();
+    _markPlayedUntil.close();
     downloadService.dispose();
     super.dispose();
   }
@@ -469,6 +519,35 @@ class PodcastBloc extends Bloc {
     });
   }
 
+  void _listenMarkPlayedUntil() {
+    _markPlayedUntil.listen((cutoff) async {
+      if (_podcast == null) return;
+
+      final changedEpisodes = filterEpisodesPlayedUntil(_podcast!.episodes, cutoff);
+      if (changedEpisodes.isEmpty) return;
+
+      for (final e in changedEpisodes) {
+        e.played = true;
+        e.position = 0;
+      }
+
+      await podcastService.saveEpisodes(changedEpisodes);
+
+      for (final e in changedEpisodes) {
+        if (audioPlayerService.nowPlaying?.guid == e.guid) {
+          await audioPlayerService.stop();
+        }
+        await audioPlayerService.removeUpNextEpisode(e);
+      }
+
+      if (_podcast!.id != null) {
+        await _loadFilteredEpisodes();
+      } else {
+        applySearchFilter();
+      }
+    });
+  }
+
   void _refreshFeeds() {
     podcastService.refreshFeeds(manual: true).then((_) {
       podcastService.subscriptions().then((subscriptions) {
@@ -504,6 +583,8 @@ class PodcastBloc extends Bloc {
   void Function(int) get skipBeginningSeconds => _skipBeginningSeconds.add;
 
   void Function(bool) get favourite => _favourite.add;
+
+  void Function(MarkPlayedUntilCutoff) get markPlayedUntil => _markPlayedUntil.add;
 
   void Function(String) get podcastSearchEvent => _podcastSearchEvent.add;
 

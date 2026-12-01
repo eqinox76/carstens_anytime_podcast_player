@@ -417,6 +417,46 @@ class L {
         );
   }
 
+  String get mark_episodes_played_until_label {
+    return message('mark_episodes_played_until_label') ??
+        Intl.message(
+          'Mark episodes played until...',
+          name: 'mark_episodes_played_until_label',
+          desc: 'Mark episodes played until menu item',
+          locale: localeName,
+        );
+  }
+
+  String get mark_played_until_pick_date_label {
+    return message('mark_played_until_pick_date_label') ??
+        Intl.message(
+          'Pick cutoff date',
+          name: 'mark_played_until_pick_date_label',
+          desc: 'Button label to pick cutoff date for mark played until',
+          locale: localeName,
+        );
+  }
+
+  String get mark_played_until_search_hint {
+    return message('mark_played_until_search_hint') ??
+        Intl.message(
+          'Filter episodes (title, number, or YYYY-MM-DD)',
+          name: 'mark_played_until_search_hint',
+          desc: 'Search hint in mark played until dialog',
+          locale: localeName,
+        );
+  }
+
+  String mark_played_until_count_label(int count) {
+    return Intl.message(
+      '$count episodes will be marked as played',
+      args: [count],
+      name: 'mark_played_until_count_label',
+      desc: 'Count of episodes that will be marked as played',
+      locale: localeName,
+    );
+  }
+
   String get stop_download_confirmation {
     return message('stop_download_confirmation') ??
         Intl.message(

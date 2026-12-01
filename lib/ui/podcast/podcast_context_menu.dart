@@ -8,6 +8,7 @@ import 'package:anytime/entities/podcast.dart';
 import 'package:anytime/l10n/L.dart';
 import 'package:anytime/state/bloc_state.dart';
 import 'package:anytime/ui/widgets/auto_download_dialog.dart';
+import 'package:anytime/ui/widgets/mark_played_until_dialog.dart';
 import 'package:anytime/ui/widgets/skip_beginning_dialog.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -94,6 +95,19 @@ class _MaterialPodcastMenu extends StatelessWidget {
                         Text(L.of(context)!.mark_episodes_played_label),
                       ],
                     ),
+                  ),
+                ),
+                PopupMenuItem<String>(
+                  value: 'mpuntil',
+                  enabled: currentPodcast.subscribed,
+                  child: Row(
+                    children: [
+                      const Padding(
+                        padding: EdgeInsets.only(right: 8.0),
+                        child: Icon(Icons.done_all_outlined, size: 18.0),
+                      ),
+                      Text(L.of(context)!.mark_episodes_played_until_label),
+                    ],
                   ),
                 ),
                 PopupMenuItem<String>(
@@ -212,6 +226,21 @@ class _MaterialPodcastMenu extends StatelessWidget {
   }) async {
     if (value == 'ma') {
       bloc.podcastEvent(PodcastEvent.markAllPlayed);
+    } else if (value == 'mpuntil') {
+      if (!context.mounted) {
+        return;
+      }
+
+      final result = await showDialog<MarkPlayedUntilCutoff>(
+        context: context,
+        builder: (_) => MarkPlayedUntilDialog(
+          episodes: currentPodcast.episodes,
+        ),
+      );
+
+      if (result != null) {
+        bloc.markPlayedUntil(result);
+      }
     } else if (value == 'ua') {
       bloc.podcastEvent(PodcastEvent.clearAllPlayed);
     } else if (value == 'refresh') {
@@ -300,6 +329,29 @@ class _CupertinoContextMenu extends StatelessWidget {
                       },
                       child: Text(L.of(sheetContext)!.mark_episodes_played_label),
                     ),
+                    if (currentPodcast.subscribed)
+                      CupertinoActionSheetAction(
+                        isDefaultAction: true,
+                        onPressed: () async {
+                          Navigator.pop(sheetContext, 'Cancel');
+
+                          if (!context.mounted) {
+                            return;
+                          }
+
+                          final result = await showDialog<MarkPlayedUntilCutoff>(
+                            context: context,
+                            builder: (_) => MarkPlayedUntilDialog(
+                              episodes: currentPodcast.episodes,
+                            ),
+                          );
+
+                          if (result != null) {
+                            bloc.markPlayedUntil(result);
+                          }
+                        },
+                        child: Text(L.of(sheetContext)!.mark_episodes_played_until_label),
+                      ),
                     CupertinoActionSheetAction(
                       isDefaultAction: true,
                       onPressed: () {
