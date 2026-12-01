@@ -493,10 +493,9 @@ class _PodcastTitleState extends State<PodcastTitle> with SingleTickerProviderSt
             padding: const EdgeInsets.only(left: 8.0, right: 8.0),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
+              mainAxisSize: MainAxisSize.max,
               children: <Widget>[
                 FollowButton(widget.podcast),
-                PodcastContextMenu(widget.podcast),
                 IconButton(
                   onPressed: () {
                     setState(() {
@@ -517,7 +516,9 @@ class _PodcastTitleState extends State<PodcastTitle> with SingleTickerProviderSt
                 ),
                 SortButton(widget.podcast),
                 FilterButton(widget.podcast),
-                if (settings.showFunding) FundingMenu(widget.podcast.funding)
+                if (settings.showFunding) FundingMenu(widget.podcast.funding),
+                const Spacer(),
+                PodcastContextMenu(widget.podcast),
               ],
             ),
           ),
