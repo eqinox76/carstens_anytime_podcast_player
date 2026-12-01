@@ -16,9 +16,12 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
 }
 
+def ciNdkPath = System.getenv('ANDROID_NDK_LATEST_HOME')
+def ciNdkDir = ciNdkPath ? new File(ciNdkPath) : null
+
 android {
     compileSdk flutter.compileSdkVersion
-    ndkVersion flutter.ndkVersion
+    ndkVersion ciNdkDir?.isDirectory() ? ciNdkDir.name : flutter.ndkVersion
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
