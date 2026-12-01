@@ -1370,6 +1370,12 @@
     "type": "text",
     "placeholders": {}
   },
+  "start_auto_download_option": "Start Auto-download",
+  "@start_auto_download_option": {
+    "description": "Option label for manually starting auto-download",
+    "type": "text",
+    "placeholders": {}
+  },
   "library_sort_alphabetical_label": "Alphabetical",
   "@library_sort_alphabetical_label": {
     "description": "Option label for sorting the library alphabetically",

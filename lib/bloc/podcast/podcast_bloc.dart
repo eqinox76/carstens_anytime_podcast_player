@@ -23,6 +23,7 @@ enum PodcastEvent {
   clearAllPlayed,
   reloadSubscriptions,
   refreshSubscriptions,
+  autoDownload,
   refresh,
   // Filter
   episodeFilterNone,
@@ -484,6 +485,9 @@ class PodcastBloc extends Bloc {
         case PodcastEvent.refreshSubscriptions:
           _refreshFeeds();
           break;
+        case PodcastEvent.autoDownload:
+          _runAutoDownload();
+          break;
       }
     });
   }
@@ -554,6 +558,10 @@ class PodcastBloc extends Bloc {
         _subscriptions.add(subscriptions);
       });
     });
+  }
+
+  void _runAutoDownload() {
+    podcastService.runAutoDownload();
   }
 
   void _listenPodcastSearchEvents() {

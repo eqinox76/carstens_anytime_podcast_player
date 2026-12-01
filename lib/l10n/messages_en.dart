@@ -285,6 +285,7 @@ class MessageLookup extends MessageLookupByLibrary {
     'sleep_minute_label': m14,
     'sleep_off_label': MessageLookupByLibrary.simpleMessage('Off'),
     'sleep_timer_label': MessageLookupByLibrary.simpleMessage('Sleep Timer'),
+    'start_auto_download_option': MessageLookupByLibrary.simpleMessage('Start Auto-download'),
     'stop_download_button_label': MessageLookupByLibrary.simpleMessage('Stop'),
     'stop_download_confirmation': MessageLookupByLibrary.simpleMessage('Are you sure you wish to stop this download and delete the episode?'),
     'stop_download_title': MessageLookupByLibrary.simpleMessage('Stop Download'),

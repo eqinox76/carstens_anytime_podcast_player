@@ -489,6 +489,20 @@ class _AnytimeHomePageState extends State<AnytimeHomePage> with WidgetsBindingOb
             ),
             PopupMenuItem<String>(
               textStyle: theme.textTheme.titleMedium,
+              value: 'autodownload',
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(right: 8.0),
+                    child: Icon(Icons.download_for_offline_outlined, size: 18.0),
+                  ),
+                  Text(L.of(context)!.start_auto_download_option),
+                ],
+              ),
+            ),
+            PopupMenuItem<String>(
+              textStyle: theme.textTheme.titleMedium,
               value: 'settings',
               child: Row(
                 children: [
@@ -744,6 +758,9 @@ class _AnytimeHomePageState extends State<AnytimeHomePage> with WidgetsBindingOb
       case 'library':
         _updateLibrary();
         break;
+      case 'autodownload':
+        _startAutoDownload();
+        break;
     }
   }
 
@@ -751,6 +768,12 @@ class _AnytimeHomePageState extends State<AnytimeHomePage> with WidgetsBindingOb
     var podcastBloc = Provider.of<PodcastBloc>(context, listen: false);
 
     podcastBloc.podcastEvent(PodcastEvent.refreshSubscriptions);
+  }
+
+  void _startAutoDownload() {
+    var podcastBloc = Provider.of<PodcastBloc>(context, listen: false);
+
+    podcastBloc.podcastEvent(PodcastEvent.autoDownload);
   }
 
   void _launchFeedback() async {

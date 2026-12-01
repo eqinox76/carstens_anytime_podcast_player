@@ -231,6 +231,8 @@ abstract class PodcastService {
     background = false,
   });
 
+  Future<int> runAutoDownload();
+
   /// Event listeners
   late Stream<Podcast?> podcastListener;
   late Stream<EpisodeState> episodeListener;

@@ -40,8 +40,8 @@ For each subscribed podcast with `autoDownloadCount > 0`:
 
 ## UI
 
-- **Location:** 3-dot overflow menu (`PodcastContextMenu`) on the `PodcastDetails` screen (enabled only when subscribed).
-- **Control:** Opens a simple dialog/bottom sheet showing the current value (default `5`, `0` = Off) with a `+/-` stepper to adjust `X` for that subscription.
+- **Per-subscription configuration:** 3-dot overflow menu (`PodcastContextMenu`) on the `PodcastDetails` screen (enabled only when subscribed). Opens a simple dialog/bottom sheet showing the current value (default `5`, `0` = Off) with a `+/-` stepper to adjust `X` for that subscription.
+- **Manual trigger:** 3-dot overflow menu on the home screen app bar (`AnytimeHomePage`), directly under **Refresh Library** (`Start Auto-download`), triggers `PodcastEvent.autoDownload` via `PodcastBloc`.
 
 ## Architecture & Implementation Notes
 

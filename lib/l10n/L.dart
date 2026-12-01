@@ -2461,6 +2461,16 @@ class L {
         );
   }
 
+  String get start_auto_download_option {
+    return message('start_auto_download_option') ??
+        Intl.message(
+          'Start Auto-download',
+          name: 'start_auto_download_option',
+          desc: 'Option label for manually starting auto-download',
+          locale: localeName,
+        );
+  }
+
   String get skip_beginning_label {
     return message('skip_beginning_label') ??
         Intl.message(
