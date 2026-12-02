@@ -1,7 +1,7 @@
 name: anytime
 description: Anytime Podcast Player
 
-version: 0.2.0+254
+version: 0.2.1+254
 
 environment:
   sdk: '>=3.6.0 <4.0.0'
