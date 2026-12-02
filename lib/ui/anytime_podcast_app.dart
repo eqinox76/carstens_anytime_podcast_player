@@ -654,7 +654,7 @@ class _AnytimeHomePageState extends State<AnytimeHomePage> with WidgetsBindingOb
         showAboutDialog(
             context: context,
             applicationName: 'Anytime Podcast Player',
-            applicationVersion: 'v${Environment.projectVersion}',
+            applicationVersion: Environment.aboutVersion,
             applicationIcon: Image.asset(
               'assets/images/anytime-logo-s.png',
               width: 52.0,

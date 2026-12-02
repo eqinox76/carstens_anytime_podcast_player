@@ -16,6 +16,9 @@ const userAgentAppString = String.fromEnvironment('USER_AGENT', defaultValue: ''
 /// Link to a feedback form. This will be shown in the main overflow menu if set
 const feedbackUrl = String.fromEnvironment('FEEDBACK_URL', defaultValue: '');
 
+/// Commit date injected at build time via --dart-define=COMMIT_DATE=YYYY-MM-DD.
+const commitDate = String.fromEnvironment('COMMIT_DATE', defaultValue: '');
+
 /// This class stores version information for Anytime, including project version and
 /// build number. This is then used for user agent strings when interacting with
 /// APIs and RSS feeds.
@@ -41,4 +44,6 @@ class Environment {
   }
 
   static String get projectVersion => '$_projectVersion b$_build';
+
+  static String get aboutVersion => commitDate.isEmpty ? 'v$projectVersion' : 'v$projectVersion ($commitDate)';
 }

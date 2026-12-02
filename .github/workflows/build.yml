@@ -45,14 +45,25 @@ jobs:
           printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=release.jks\n' \
             "$KEYSTORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" > android/key.properties
 
+      - name: Extract build metadata
+        id: meta
+        run: |
+          COMMIT_DATE=$(git show -s --format=%cs HEAD)
+          APP_VERSION=$(sed -n 's/^version:[[:space:]]*//p' pubspec.yaml | tr -d '\r' | cut -d+ -f1)
+          echo "commit_date=$COMMIT_DATE" >> "$GITHUB_OUTPUT"
+          echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+
       - name: Build release APK
         if: github.ref == 'refs/heads/master' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
         env:
           GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.vfs.watch=false
-        run: >-
-          flutter build apk --release --no-pub --target-platform android-arm64
-          --dart-define=PINDEX_KEY=${{ secrets.PINDEX_KEY }}
-          --dart-define=PINDEX_SECRET=${{ secrets.PINDEX_SECRET }}
+        run: |
+          flutter build apk --release --no-pub --target-platform android-arm64 \
+            --dart-define=PINDEX_KEY=${{ secrets.PINDEX_KEY }} \
+            --dart-define=PINDEX_SECRET=${{ secrets.PINDEX_SECRET }} \
+            --dart-define=COMMIT_DATE=${{ steps.meta.outputs.commit_date }}
+          mv build/app/outputs/flutter-apk/app-release.apk \
+            "build/app/outputs/flutter-apk/anytime-${{ steps.meta.outputs.commit_date }}-${{ steps.meta.outputs.version }}.apk"
 
       - name: Publish GitHub Release
         if: github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
@@ -60,7 +71,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: >-
           gh release create "build-${{ github.run_number }}"
-          build/app/outputs/flutter-apk/app-release.apk
+          "build/app/outputs/flutter-apk/anytime-${{ steps.meta.outputs.commit_date }}-${{ steps.meta.outputs.version }}.apk"
           --target "${{ github.sha }}"
-          --title "Build ${{ github.run_number }}"
+          --title "v${{ steps.meta.outputs.version }} (Build ${{ github.run_number }})"
           --generate-notes

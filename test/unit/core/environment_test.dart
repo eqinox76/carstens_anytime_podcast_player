@@ -15,5 +15,9 @@ void main() {
       final userAgent = Environment.userAgent();
       expect(userAgent, contains('Anytime/${Environment.projectVersion}'));
     });
+
+    test('aboutVersion starts with v followed by projectVersion', () {
+      expect(Environment.aboutVersion, startsWith('v${Environment.projectVersion}'));
+    });
   });
 }
