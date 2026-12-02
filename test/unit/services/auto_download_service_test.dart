@@ -421,6 +421,36 @@ void main() {
       expect(epRejected.queueAfterDownload, false);
       expect(epFails.queueAfterDownload, false);
     });
+
+    test('running stream emits true while running and false when finished', () async {
+      final gate = Completer<bool>();
+      final service = AutoDownloadService(
+        repository: _FakeRepository(),
+        downloadService: _FakeDownloadService(),
+        isOnWifi: () => gate.future,
+        isPowerSaveMode: () async => false,
+      );
+
+      final states = <bool>[];
+      final sub = service.running.listen(states.add);
+      await Future<void>.delayed(Duration.zero);
+
+      final runFuture = service.run();
+      await Future<void>.delayed(Duration.zero);
+
+      // Concurrent run while already running returns 0 immediately
+      expect(await service.run(), 0);
+      expect(states, [false, true]);
+
+      gate.complete(false);
+      await runFuture;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(states, [false, true, false]);
+
+      await sub.cancel();
+      service.dispose();
+    });
   });
 
   group('MobileDownloadService auto-queue on download completion', () {

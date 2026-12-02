@@ -233,6 +233,9 @@ abstract class PodcastService {
 
   Future<int> runAutoDownload();
 
+  Stream<bool> get autoDownloadRunning =>
+      autoDownloadService?.running ?? const Stream<bool>.empty();
+
   /// Event listeners
   late Stream<Podcast?> podcastListener;
   late Stream<EpisodeState> episodeListener;

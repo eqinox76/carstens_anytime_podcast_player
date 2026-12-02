@@ -280,10 +280,12 @@ class AnytimeHomePage extends StatefulWidget {
 
 class _AnytimeHomePageState extends State<AnytimeHomePage> with WidgetsBindingObserver {
   StreamSubscription<Uri>? deepLinkSubscription;
+  StreamSubscription<bool>? _autoDownloadSubscription;
 
   final log = Logger('_AnytimeHomePageState');
   bool handledInitialLink = false;
   bool libraryRefreshing = false;
+  bool autoDownloading = false;
   Widget? library;
 
   @override
@@ -303,10 +305,18 @@ class _AnytimeHomePageState extends State<AnytimeHomePage> with WidgetsBindingOb
     _setupLinkListener();
 
     /// Handle library updates and enable/disable the manual refresh menu item as appropriate.
-    Provider.of<PodcastBloc>(context, listen: false).libraryListener.listen((d) {
+    podcastBloc.libraryListener.listen((d) {
       setState(() {
         libraryRefreshing = (d is LibraryRefreshingState);
       });
+    });
+
+    _autoDownloadSubscription = podcastBloc.autoDownloadRunning.listen((running) {
+      if (mounted && running != autoDownloading) {
+        setState(() {
+          autoDownloading = running;
+        });
+      }
     });
   }
 
@@ -369,6 +379,7 @@ class _AnytimeHomePageState extends State<AnytimeHomePage> with WidgetsBindingOb
     podcastBloc.transitionLifecycleState(LifecycleState.detach);
 
     deepLinkSubscription?.cancel();
+    _autoDownloadSubscription?.cancel();
 
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -490,15 +501,29 @@ class _AnytimeHomePageState extends State<AnytimeHomePage> with WidgetsBindingOb
             PopupMenuItem<String>(
               textStyle: theme.textTheme.titleMedium,
               value: 'autodownload',
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  const Padding(
-                    padding: EdgeInsets.only(right: 8.0),
-                    child: Icon(Icons.download_for_offline_outlined, size: 18.0),
-                  ),
-                  Text(L.of(context)!.start_auto_download_option),
-                ],
+              enabled: !autoDownloading,
+              child: StreamBuilder<bool>(
+                stream: Provider.of<PodcastBloc>(context, listen: false).autoDownloadRunning,
+                initialData: autoDownloading,
+                builder: (context, snapshot) {
+                  final running = snapshot.data ?? false;
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8.0),
+                        child: running
+                            ? const SizedBox(
+                                width: 18.0,
+                                height: 18.0,
+                                child: CircularProgressIndicator(strokeWidth: 2.0),
+                              )
+                            : const Icon(Icons.download_for_offline_outlined, size: 18.0),
+                      ),
+                      Text(L.of(context)!.start_auto_download_option),
+                    ],
+                  );
+                },
               ),
             ),
             PopupMenuItem<String>(

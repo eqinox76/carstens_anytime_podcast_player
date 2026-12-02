@@ -608,4 +608,6 @@ class PodcastBloc extends Bloc {
   Stream<List<Podcast>> get subscriptions => _subscriptions.stream;
 
   Stream<LibraryState> get libraryListener => podcastService.libraryListener;
+
+  Stream<bool> get autoDownloadRunning => podcastService.autoDownloadRunning;
 }
