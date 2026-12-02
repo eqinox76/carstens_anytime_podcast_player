@@ -21,5 +21,5 @@
 - **Branching:** Work directly on `master` (single-branch workflow); do not create feature branches or PRs unless asked.
 - **Commit Messages:** Keep commit titles short and put details in the commit description.
 - **Scope:** One commit per feature or fix.
-- **Versioning:** Every commit must increase at least the patch version in `pubspec.yaml` (e.g., `0.2.0+254` -> `0.2.1+254`).
+- **Versioning:** Release `versionName` and `versionCode` are set automatically in `.github/workflows/build.yml` (`300 + github.run_number`); do not manually bump `pubspec.yaml` on every commit.
 - **Pre-Push Review:** Before pushing changes, start a `research` subagent to review the commit, focusing on code style, minimalism, and whether `README.md` or `docs/features/` needs updating. If significant changes are made as a result of the review, start another review. Always wait for user confirmation after the review before pushing.
