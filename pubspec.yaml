@@ -1,8 +1,6 @@
 name: anytime
 description: Anytime Podcast Player
 
-version: 0.2.1
-
 environment:
   sdk: '>=3.6.0 <4.0.0'
   flutter: 3.50.0

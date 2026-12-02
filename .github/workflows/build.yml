@@ -61,6 +61,7 @@ jobs:
           flutter build apk --release --no-pub --target-platform android-arm64 \
             --build-name=${{ steps.meta.outputs.version }} \
             --build-number=${{ steps.meta.outputs.version }} \
+            --dart-define=APP_VERSION=${{ steps.meta.outputs.version }} \
             --dart-define=PINDEX_KEY=${{ secrets.PINDEX_KEY }} \
             --dart-define=PINDEX_SECRET=${{ secrets.PINDEX_SECRET }} \
             --dart-define=COMMIT_DATE=${{ steps.meta.outputs.commit_date }}
@@ -72,8 +73,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
-          gh release create "build-${{ github.run_number }}"
+          gh release create "v${{ steps.meta.outputs.version }}"
           "build/app/outputs/flutter-apk/anytime-${{ steps.meta.outputs.commit_date }}-${{ steps.meta.outputs.version }}.apk"
           --target "${{ github.sha }}"
-          --title "v${{ steps.meta.outputs.version }} (Build ${{ github.run_number }})"
+          --title "v${{ steps.meta.outputs.version }}"
           --generate-notes

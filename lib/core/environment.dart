@@ -16,20 +16,20 @@ const userAgentAppString = String.fromEnvironment('USER_AGENT', defaultValue: ''
 /// Link to a feedback form. This will be shown in the main overflow menu if set
 const feedbackUrl = String.fromEnvironment('FEEDBACK_URL', defaultValue: '');
 
+/// App version injected at build time via --dart-define=APP_VERSION=...
+const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: 'dev');
+
 /// Commit date injected at build time via --dart-define=COMMIT_DATE=YYYY-MM-DD.
 const commitDate = String.fromEnvironment('COMMIT_DATE', defaultValue: '');
 
-/// This class stores version information for Anytime, including project version and
-/// build number. This is then used for user agent strings when interacting with
-/// APIs and RSS feeds.
+/// This class stores version information for Anytime. This is used for user agent
+/// strings when interacting with APIs and RSS feeds, and in the About dialog.
 ///
 /// The user agent string can be overridden by passing in the USER_AGENT variable
 /// using dart-define.
 class Environment {
   static const _applicationName = 'Anytime';
   static const _applicationUrl = 'https://github.com/eqinox76/carstens_anytime_podcast_player';
-  static const _projectVersion = '0.2';
-  static const _build = '254';
 
   static var _agentString = userAgentAppString;
 
@@ -37,13 +37,13 @@ class Environment {
     if (_agentString.isEmpty) {
       var platform = '${Platform.operatingSystem} ${Platform.operatingSystemVersion}'.trim();
 
-      _agentString = '$_applicationName/$_projectVersion b$_build (phone;$platform) $_applicationUrl';
+      _agentString = '$_applicationName/$appVersion (phone;$platform) $_applicationUrl';
     }
 
     return _agentString;
   }
 
-  static String get projectVersion => '$_projectVersion b$_build';
+  static String get projectVersion => appVersion;
 
   static String get aboutVersion => commitDate.isEmpty ? 'v$projectVersion' : 'v$projectVersion ($commitDate)';
 }
