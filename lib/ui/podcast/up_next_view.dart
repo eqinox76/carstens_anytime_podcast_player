@@ -103,15 +103,19 @@ class UpNextView extends StatelessWidget {
                         padding: const EdgeInsets.all(8),
                         itemCount: snapshot.hasData ? snapshot.data!.queue.length : 0,
                         itemBuilder: (BuildContext context, int index) {
+                          final episode = snapshot.data!.queue[index];
+                          final isPlaying = snapshot.data!.playing?.guid == episode.guid;
+
                           return Dismissible(
-                            key: ValueKey('disqueue${snapshot.data!.queue[index].guid}'),
+                            key: ValueKey('disqueue${episode.guid}'),
                             direction: DismissDirection.endToStart,
                             onDismissed: (direction) {
-                              queueBloc.queueEvent(QueueRemoveEvent(episode: snapshot.data!.queue[index]));
+                              queueBloc.queueEvent(QueueRemoveEvent(episode: episode));
                             },
                             child: EpisodeTile(
-                              key: ValueKey('tilequeue${snapshot.data!.queue[index].guid}'),
-                              episode: snapshot.data!.queue[index],
+                              key: ValueKey('tilequeue${episode.guid}'),
+                              episode: episode,
+                              playing: isPlaying,
                               queued: true,
                               reorderIndex: index,
                             ),

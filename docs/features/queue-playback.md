@@ -14,9 +14,10 @@ Simplifies end-of-episode playback so playback stops when the Up Next queue is e
 
 ### End-of-Episode Playback (`_completed`)
 When the currently playing episode finishes:
-1. **Sleep timer (end of episode) with non-empty queue:** Playback pauses instead of advancing.
-2. **Non-empty queue:** The episode at index `0` is removed from the front of the queue and played next.
-3. **Empty queue:** Playback stops immediately (`AudioState.stopped` and `'queueend'`). Continuous autoplay into another episode is disabled.
+1. **Sleep timer (end of episode) with another episode remaining (`hasMoreEpisodes`):** Playback pauses near the end without advancing, keeping the finished episode unplayed, in `_queue`, and downloaded on disk until resumed.
+2. **Removal & cleanup:** Otherwise, the finished episode is removed from `_queue` and its local download (if any) is deleted.
+3. **Non-empty queue:** Playback advances to the next episode at the finished item's queue index, wrapping to index `0` if the finished episode was last in `_queue`.
+4. **Empty queue:** Playback stops immediately (`AudioState.stopped` and `'queueend'`). Continuous autoplay into another episode is disabled.
 
 ### Sort Direction Toggle
 Toggling the sort direction in the queue view sorts the current queue in place, persists the preference, and updates `QueueListState`:
@@ -28,7 +29,7 @@ Toggling the sort direction in the queue view sorts the current queue in place, 
 
 ## UI
 
-- **Queue View (`lib/ui/podcast/up_next_view.dart`):** A compact toggle button (`Newest first` / `By podcast`) sits next to `Clear Queue` in the `Playing Next` header row (disabled when the queue is empty).
+- **Queue View (`lib/ui/podcast/up_next_view.dart`):** A compact toggle button (`Newest first` / `By podcast`) sits in the `Playing Next` header row (disabled when the queue is empty).
 - **Settings (`lib/ui/settings/settings.dart`):** The Continuous Play toggle is removed since playback always stops when the queue is empty.
 
 ## Architecture & Implementation Notes

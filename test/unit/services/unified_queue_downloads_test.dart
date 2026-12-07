@@ -8,7 +8,9 @@ import 'package:anytime/bloc/podcast/episode_bloc.dart';
 import 'package:anytime/entities/downloadable.dart';
 import 'package:anytime/entities/episode.dart';
 import 'package:anytime/entities/podcast.dart';
+import 'package:anytime/entities/sleep.dart';
 import 'package:anytime/repository/repository.dart';
+import 'package:anytime/services/audio/audio_player_service.dart';
 import 'package:anytime/services/audio/default_audio_player_service.dart';
 import 'package:anytime/services/download/download_service.dart';
 import 'package:anytime/services/podcast/podcast_service.dart';
@@ -21,9 +23,19 @@ import '../mocks/mock_path_provider.dart';
 import '../mocks/mock_settings_service.dart';
 
 class _TestAudioHandler extends BaseAudioHandler {
+  final List<String> customActions = <String>[];
+
   @override
   Future<void> playMediaItem(MediaItem mediaItem) async {
     this.mediaItem.add(mediaItem);
+    playbackState.add(playbackState.value.copyWith(
+      playing: true,
+      processingState: AudioProcessingState.ready,
+    ));
+  }
+
+  @override
+  Future<void> play() async {
     playbackState.add(playbackState.value.copyWith(
       playing: true,
       processingState: AudioProcessingState.ready,
@@ -40,6 +52,13 @@ class _TestAudioHandler extends BaseAudioHandler {
 
   @override
   Future<dynamic> customAction(String name, [Map<String, dynamic>? extras]) async {
+    customActions.add(name);
+    if (name == 'sleep') {
+      playbackState.add(playbackState.value.copyWith(
+        playing: false,
+        processingState: AudioProcessingState.ready,
+      ));
+    }
     return null;
   }
 
@@ -343,7 +362,7 @@ void main() {
       expect(state.queue.single.downloadState, DownloadState.downloading);
     });
 
-    test('displaced downloaded nowPlaying episode returns to queue while unqueued stream does not', () async {
+    test('playing queued episode keeps it in queue while unqueued streams stay outside queue', () async {
       final downloadedEp = _ep(
         'dl-now',
         publicationDate: DateTime(2026, 2, 1),
@@ -370,9 +389,9 @@ void main() {
 
       await service.playEpisode(episode: downloadedEp);
       expect(service.nowPlaying?.guid, 'dl-now');
-      expect(podcastService.savedQueue, isEmpty);
+      expect(podcastService.savedQueue.map((e) => e.guid).toList(), ['dl-now']);
 
-      // Switching to streamEp returns downloadedEp back to queue so its file is not orphaned
+      // Switching to streamEp leaves downloadedEp in place in queue without adding streamEp
       await service.playEpisode(episode: streamEp);
       expect(service.nowPlaying?.guid, 'stream-now');
       expect(podcastService.savedQueue.map((e) => e.guid).toList(), ['dl-now']);
@@ -383,7 +402,7 @@ void main() {
       expect(podcastService.savedQueue.map((e) => e.guid).toList(), ['dl-now']);
     });
 
-    test('completing playback unconditionally deletes downloaded episode file', () async {
+    test('completing playback unconditionally deletes downloaded episode file and clears queue', () async {
       final ep = _ep(
         'ep-complete',
         downloadState: DownloadState.downloaded,
@@ -407,7 +426,217 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 50));
 
       expect(podcastService.deletedDownloads.map((e) => e.guid).toList(), ['ep-complete']);
+      expect(podcastService.savedQueue, isEmpty);
       expect(service.nowPlaying, isNull);
+    });
+
+    test('completing mid-queue episode advances to next item, wraps to index 0 when last, and stops when empty',
+        () async {
+      final ep1 = _ep(
+        'ep-1',
+        publicationDate: DateTime(2026, 3, 1),
+        downloadState: DownloadState.downloaded,
+        downloadPercentage: 100,
+      );
+      final ep2 = _ep(
+        'ep-2',
+        publicationDate: DateTime(2026, 2, 1),
+        downloadState: DownloadState.downloaded,
+        downloadPercentage: 100,
+      );
+      final ep3 = _ep(
+        'ep-3',
+        publicationDate: DateTime(2026, 1, 1),
+        downloadState: DownloadState.downloaded,
+        downloadPercentage: 100,
+      );
+      final repository = _FakeRepository(episodes: [ep1, ep2, ep3], downloads: [ep1, ep2, ep3]);
+      final podcastService = _FakePodcastService(repository: repository, initialQueue: [ep1, ep2, ep3]);
+      final audioHandler = _TestAudioHandler();
+      final service = DefaultAudioPlayerService(
+        repository: repository,
+        settingsService: MockSettingsService(),
+        podcastService: podcastService,
+        downloadService: _FakeDownloadService(),
+        audioHandler: audioHandler,
+      );
+
+      await service.queueState.first;
+
+      // Play middle episode ep-2; queue keeps all 3 episodes
+      await service.playEpisode(episode: ep2);
+      expect(service.nowPlaying?.guid, 'ep-2');
+      expect(podcastService.savedQueue.map((e) => e.guid).toList(), ['ep-1', 'ep-2', 'ep-3']);
+
+      // Completing ep-2 advances to ep-3 (the item after it)
+      audioHandler.completePlayback();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(service.nowPlaying?.guid, 'ep-3');
+      expect(podcastService.savedQueue.map((e) => e.guid).toList(), ['ep-1', 'ep-3']);
+
+      // Completing ep-3 (last item) wraps to index 0 -> ep-1
+      audioHandler.completePlayback();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(service.nowPlaying?.guid, 'ep-1');
+      expect(podcastService.savedQueue.map((e) => e.guid).toList(), ['ep-1']);
+
+      // Completing ep-1 leaves queue empty and stops playback
+      audioHandler.completePlayback();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(service.nowPlaying, isNull);
+      expect(podcastService.savedQueue, isEmpty);
+      expect(await service.playingState.first, AudioState.stopped);
+    });
+
+    test('removeUpNextEpisode on currently playing episode stops playback, removes from queue, and deletes download',
+        () async {
+      final ep1 = _ep(
+        'ep-1',
+        publicationDate: DateTime(2026, 3, 1),
+        downloadState: DownloadState.downloaded,
+        downloadPercentage: 100,
+      );
+      final ep2 = _ep(
+        'ep-2',
+        publicationDate: DateTime(2026, 2, 1),
+        downloadState: DownloadState.downloaded,
+        downloadPercentage: 100,
+      );
+      final repository = _FakeRepository(episodes: [ep1, ep2], downloads: [ep1, ep2]);
+      final podcastService = _FakePodcastService(repository: repository, initialQueue: [ep1, ep2]);
+      final service = DefaultAudioPlayerService(
+        repository: repository,
+        settingsService: MockSettingsService(),
+        podcastService: podcastService,
+        downloadService: _FakeDownloadService(),
+        audioHandler: _TestAudioHandler(),
+      );
+
+      await service.queueState.first;
+      await service.playEpisode(episode: ep1);
+
+      final states = <AudioState>[];
+      final sub = service.playingState.listen(states.add);
+
+      final removed = await service.removeUpNextEpisode(ep1);
+      await Future<void>.delayed(Duration.zero);
+      await sub.cancel();
+
+      expect(removed, isTrue);
+      expect(service.nowPlaying, isNull);
+      expect(states, contains(AudioState.stopped));
+      expect(await service.playingState.first, AudioState.none);
+      expect(podcastService.savedQueue.map((e) => e.guid).toList(), ['ep-2']);
+      expect(podcastService.deletedDownloads.map((e) => e.guid).toList(), ['ep-1']);
+    });
+
+    test('addUpNextEpisode on currently streaming episode queues and downloads it', () async {
+      final streamEp = _ep('ep-stream');
+      final repository = _FakeRepository(episodes: [streamEp]);
+      final podcastService = _FakePodcastService(repository: repository);
+      final downloadService = _FakeDownloadService();
+      final service = DefaultAudioPlayerService(
+        repository: repository,
+        settingsService: MockSettingsService(),
+        podcastService: podcastService,
+        downloadService: downloadService,
+        audioHandler: _TestAudioHandler(),
+      );
+
+      await service.queueState.first;
+      await service.playEpisode(episode: streamEp);
+      await service.addUpNextEpisode(streamEp);
+
+      expect(downloadService.downloadedCalls.map((e) => e.guid).toList(), ['ep-stream']);
+      expect(podcastService.savedQueue.map((e) => e.guid).toList(), ['ep-stream']);
+    });
+
+    test('end-of-episode sleep timer stops and deletes when only playing episode is queued, sleeps and resumes when others remain',
+        () async {
+      // Only playing episode in queue -> resets sleep timer, stops, and deletes download
+      final soloEp = _ep(
+        'ep-solo',
+        downloadState: DownloadState.downloaded,
+        downloadPercentage: 100,
+      );
+      final soloRepo = _FakeRepository(episodes: [soloEp], downloads: [soloEp]);
+      final soloPodcastService = _FakePodcastService(repository: soloRepo, initialQueue: [soloEp]);
+      final soloHandler = _TestAudioHandler();
+      final soloService = DefaultAudioPlayerService(
+        repository: soloRepo,
+        settingsService: MockSettingsService(),
+        podcastService: soloPodcastService,
+        downloadService: _FakeDownloadService(),
+        audioHandler: soloHandler,
+      );
+
+      await soloService.queueState.first;
+      await soloService.playEpisode(episode: soloEp);
+      soloService.sleep(Sleep(type: SleepType.episode));
+
+      soloHandler.completePlayback();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(soloPodcastService.deletedDownloads.map((e) => e.guid).toList(), ['ep-solo']);
+      expect(soloService.nowPlaying, isNull);
+      expect((await soloService.sleepStream.first).type, SleepType.none);
+      expect(soloHandler.customActions, contains('queueend'));
+      expect(soloHandler.customActions, isNot(contains('sleep')));
+
+      // Mid-queue episode [ep1, ep2, ep3] -> sleeps unplayed in queue, then resumes into ep3
+      final ep1 = _ep(
+        'ep-1',
+        publicationDate: DateTime(2026, 3, 1),
+        downloadState: DownloadState.downloaded,
+        downloadPercentage: 100,
+      );
+      final ep2 = _ep(
+        'ep-2',
+        publicationDate: DateTime(2026, 2, 1),
+        downloadState: DownloadState.downloaded,
+        downloadPercentage: 100,
+      );
+      final ep3 = _ep(
+        'ep-3',
+        publicationDate: DateTime(2026, 1, 1),
+        downloadState: DownloadState.downloaded,
+        downloadPercentage: 100,
+      );
+      final multiRepo = _FakeRepository(episodes: [ep1, ep2, ep3], downloads: [ep1, ep2, ep3]);
+      final multiPodcastService = _FakePodcastService(repository: multiRepo, initialQueue: [ep1, ep2, ep3]);
+      final multiHandler = _TestAudioHandler();
+      final multiService = DefaultAudioPlayerService(
+        repository: multiRepo,
+        settingsService: MockSettingsService(),
+        podcastService: multiPodcastService,
+        downloadService: _FakeDownloadService(),
+        audioHandler: multiHandler,
+      );
+
+      await multiService.queueState.first;
+      await multiService.playEpisode(episode: ep2);
+      multiService.sleep(Sleep(type: SleepType.episode));
+
+      multiHandler.completePlayback();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(multiPodcastService.deletedDownloads, isEmpty);
+      expect(multiHandler.customActions, contains('sleep'));
+      expect(await multiService.playingState.first, AudioState.pausing);
+      expect((await multiService.sleepStream.first).type, SleepType.none);
+      expect(multiService.nowPlaying?.guid, 'ep-2');
+      expect((await multiRepo.findEpisodeByGuid('ep-2'))?.played, isFalse);
+      expect(multiPodcastService.savedQueue.map((e) => e.guid).toList(), ['ep-1', 'ep-2', 'ep-3']);
+
+      // Resuming and finishing ep-2 marks it played, deletes download, and advances to ep-3
+      await multiService.play();
+      multiHandler.completePlayback();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect((await multiRepo.findEpisodeByGuid('ep-2'))?.played, isTrue);
+      expect(multiPodcastService.deletedDownloads.map((e) => e.guid).toList(), ['ep-2']);
+      expect(multiPodcastService.savedQueue.map((e) => e.guid).toList(), ['ep-1', 'ep-3']);
+      expect(multiService.nowPlaying?.guid, 'ep-3');
     });
 
     test('EpisodeBloc.togglePlayed removes played episode from queue and deletes download', () async {
@@ -443,7 +672,100 @@ void main() {
       episodeBloc.dispose();
     });
 
-    test('removePodcastEpisodes stops active podcast episode without requeueing and cleans up all podcast downloads',
+    test('EpisodeBloc.togglePlayed on currently playing streamed episode stops playback and preserves played status and zero position',
+        () async {
+      final streamEp = _ep('ep-stream-played');
+      final repository = _FakeRepository(episodes: [streamEp]);
+      final podcastService = _FakePodcastService(repository: repository);
+      final audioHandler = _TestAudioHandler();
+      final service = DefaultAudioPlayerService(
+        repository: repository,
+        settingsService: MockSettingsService(),
+        podcastService: podcastService,
+        downloadService: _FakeDownloadService(),
+        audioHandler: audioHandler,
+      );
+
+      await service.queueState.first;
+      await service.playEpisode(episode: streamEp);
+      audioHandler.playbackState.add(audioHandler.playbackState.value.copyWith(
+        playing: true,
+        processingState: AudioProcessingState.ready,
+        updatePosition: const Duration(milliseconds: 125000),
+      ));
+
+      final episodeBloc = EpisodeBloc(
+        podcastService: podcastService,
+        audioPlayerService: service,
+      );
+
+      episodeBloc.togglePlayed(streamEp);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      final stored = await repository.findEpisodeByGuid('ep-stream-played');
+      expect(stored?.played, isTrue);
+      expect(stored?.position, 0);
+      expect(service.nowPlaying, isNull);
+
+      episodeBloc.dispose();
+    });
+
+    test('clearUpNext stops playback for queued episode but keeps unqueued streaming episode playing', () async {
+      final queuedEp = _ep(
+        'ep-queued',
+        downloadState: DownloadState.downloaded,
+        downloadPercentage: 100,
+      );
+      final repo1 = _FakeRepository(episodes: [queuedEp], downloads: [queuedEp]);
+      final podcastService1 = _FakePodcastService(repository: repo1, initialQueue: [queuedEp]);
+      final service1 = DefaultAudioPlayerService(
+        repository: repo1,
+        settingsService: MockSettingsService(),
+        podcastService: podcastService1,
+        downloadService: _FakeDownloadService(),
+        audioHandler: _TestAudioHandler(),
+      );
+
+      await service1.queueState.first;
+      await service1.playEpisode(episode: queuedEp);
+
+      final states = <AudioState>[];
+      final sub = service1.playingState.listen(states.add);
+      await service1.clearUpNext();
+      await Future<void>.delayed(Duration.zero);
+      await sub.cancel();
+
+      expect(service1.nowPlaying, isNull);
+      expect(states, contains(AudioState.stopped));
+      expect(podcastService1.savedQueue, isEmpty);
+      expect(podcastService1.deletedDownloads.map((e) => e.guid).toList(), ['ep-queued']);
+
+      final epInQueue = _ep(
+        'ep-q2',
+        downloadState: DownloadState.downloaded,
+        downloadPercentage: 100,
+      );
+      final streamEp = _ep('ep-stream-active');
+      final repo2 = _FakeRepository(episodes: [epInQueue, streamEp], downloads: [epInQueue]);
+      final podcastService2 = _FakePodcastService(repository: repo2, initialQueue: [epInQueue]);
+      final service2 = DefaultAudioPlayerService(
+        repository: repo2,
+        settingsService: MockSettingsService(),
+        podcastService: podcastService2,
+        downloadService: _FakeDownloadService(),
+        audioHandler: _TestAudioHandler(),
+      );
+
+      await service2.queueState.first;
+      await service2.playEpisode(episode: streamEp);
+      await service2.clearUpNext();
+
+      expect(service2.nowPlaying?.guid, 'ep-stream-active');
+      expect(podcastService2.savedQueue, isEmpty);
+      expect(podcastService2.deletedDownloads.map((e) => e.guid).toList(), ['ep-q2']);
+    });
+
+    test('removePodcastEpisodes stops active podcast episode, clears it from queue, and cleans up all podcast downloads',
         () async {
       final podAEp1 = _ep(
         'a-1',

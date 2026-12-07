@@ -208,7 +208,12 @@ class _ExpandableEpisodeTileState extends State<ExpandableEpisodeTile> {
           overflow: TextOverflow.ellipsis,
           maxLines: 2,
           softWrap: false,
-          style: textTheme.bodyMedium,
+          style: widget.playing
+              ? textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.secondary,
+                  fontWeight: FontWeight.w600,
+                )
+              : textTheme.bodyMedium,
         ),
       ),
       children: <Widget>[
@@ -246,20 +251,18 @@ class _ExpandableEpisodeTileState extends State<ExpandableEpisodeTile> {
                     padding: EdgeInsets.zero,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(0.0)),
                   ),
-                  onPressed: widget.playing
-                      ? null
-                      : () {
-                          if (isQueued) {
-                            queueBloc.queueEvent(QueueRemoveEvent(episode: widget.episode));
-                          } else {
-                            queueWithMobileDataCheck(
-                              context: context,
-                              queueBloc: queueBloc,
-                              event: QueueAddEvent(episode: widget.episode),
-                              alreadyDownloaded: widget.episode.downloaded,
-                            );
-                          }
-                        },
+                  onPressed: () {
+                    if (isQueued) {
+                      queueBloc.queueEvent(QueueRemoveEvent(episode: widget.episode));
+                    } else {
+                      queueWithMobileDataCheck(
+                        context: context,
+                        queueBloc: queueBloc,
+                        event: QueueAddEvent(episode: widget.episode),
+                        alreadyDownloaded: widget.episode.downloaded,
+                      );
+                    }
+                  },
                   child: Column(
                     children: <Widget>[
                       Icon(
@@ -475,7 +478,7 @@ class _CupertinoAccessibleEpisodeTileState extends State<_CupertinoAccessibleEpi
                                 ? Text(L.of(sheetContext)!.play_download_button_label)
                                 : Text(L.of(sheetContext)!.play_button_label),
                           ),
-                        if (!isNowPlaying && !isQueued)
+                        if (!isQueued)
                           CupertinoActionSheetAction(
                             isDefaultAction: false,
                             onPressed: () {
@@ -489,7 +492,7 @@ class _CupertinoAccessibleEpisodeTileState extends State<_CupertinoAccessibleEpi
                             },
                             child: Text(L.of(sheetContext)!.semantics_add_to_queue),
                           ),
-                        if (!isNowPlaying && isQueued)
+                        if (isQueued)
                           CupertinoActionSheetAction(
                             isDefaultAction: false,
                             onPressed: () {
@@ -659,7 +662,7 @@ class _AndroidAccessibleEpisodeTileState extends State<_AndroidAccessibleEpisode
                                 ? Text(L.of(dialogContext)!.play_download_button_label)
                                 : Text(L.of(dialogContext)!.play_button_label),
                           ),
-                        if (!isNowPlaying && !isQueued)
+                        if (!isQueued)
                           SimpleDialogOption(
                             onPressed: () {
                               Navigator.pop(dialogContext, '');
@@ -673,7 +676,7 @@ class _AndroidAccessibleEpisodeTileState extends State<_AndroidAccessibleEpisode
                             padding: const EdgeInsets.symmetric(vertical: 16.0, horizontal: 24.0),
                             child: Text(L.of(dialogContext)!.semantics_add_to_queue),
                           ),
-                        if (!isNowPlaying && isQueued)
+                        if (isQueued)
                           SimpleDialogOption(
                             onPressed: () {
                               queueBloc.queueEvent(QueueRemoveEvent(episode: widget.episode));

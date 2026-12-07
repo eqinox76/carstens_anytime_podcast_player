@@ -17,6 +17,7 @@ import 'package:anytime/services/download/download_service.dart';
 import 'package:anytime/services/podcast/podcast_service.dart';
 import 'package:anytime/state/episode_state.dart';
 import 'package:anytime/state/persistent_state.dart';
+import 'package:anytime/state/queue_event_state.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -563,12 +564,13 @@ void main() {
 
       await service.queueState.first;
 
-      // Play queued episode ep-2
+      // Play queued episode ep-2 (remains in place in queue; active index is 1)
       await service.playFromMediaId('episode:ep-2');
       expect(service.nowPlaying?.guid, 'ep-2');
       expect(audioHandler.playMediaItemCalls, 1);
       expect(audioHandler.mediaItem.value?.id, 'episode:ep-2');
-      expect(audioHandler.queue.value.map((e) => e.id).toList(), ['episode:ep-2', 'episode:ep-1']);
+      expect(audioHandler.queue.value.map((e) => e.id).toList(), ['episode:ep-1', 'episode:ep-2']);
+      expect(service.currentBrowseQueueIndex, 1);
 
       // Tapping currently playing episode does not restart playback
       await service.playFromMediaId('episode:ep-2');
@@ -581,10 +583,15 @@ void main() {
       expect(audioHandler.playMediaItemCalls, 1);
       expect(audioHandler.playCalls, 1);
 
-      // Play unqueued episode directly from repository
+      // Play unqueued episode directly from repository (prepended at index 0)
       await service.playFromMediaId('episode:ep-unqueued');
       expect(service.nowPlaying?.guid, 'ep-unqueued');
       expect(audioHandler.playMediaItemCalls, 2);
+      expect(service.currentBrowseQueueIndex, 0);
+      expect(
+        audioHandler.queue.value.map((e) => e.id).toList(),
+        ['episode:ep-unqueued', 'episode:ep-1', 'episode:ep-2'],
+      );
 
       // Play podcast mediaId selects next unplayed episode (earliest first -> ep-unqueued already active, or ep-1/ep-2)
       // Since ep-unqueued is current, mark ep-unqueued and ep-2 played so ep-1 is the next unplayed.
@@ -613,7 +620,8 @@ void main() {
       await service.skipToQueueItem(1);
 
       expect(service.nowPlaying?.guid, 'ep-2');
-      expect(audioHandler.queue.value.map((e) => e.id).toList(), ['episode:ep-2', 'episode:ep-1']);
+      expect(audioHandler.queue.value.map((e) => e.id).toList(), ['episode:ep-1', 'episode:ep-2']);
+      expect(service.currentBrowseQueueIndex, 1);
     });
 
     test('playFromIdle restores cold paused state from PersistentState or starts first queued episode', () async {
@@ -893,6 +901,7 @@ void main() {
       audioHandler.playbackState.add(audioHandler.playbackState.value.copyWith(
         playing: true,
         processingState: AudioProcessingState.ready,
+        speed: 0,
         updatePosition: const Duration(milliseconds: 540000),
       ));
 
@@ -1047,10 +1056,11 @@ void main() {
       await service.playFromMediaId('episode:ep-sync');
       expect(audioHandler.playMediaItemCalls, 2);
 
-      // stop() persists active handler position before requeueing downloaded episode
+      // stop() persists active handler position while keeping downloaded episode in queue
       audioHandler.playbackState.add(audioHandler.playbackState.value.copyWith(
         playing: true,
         processingState: AudioProcessingState.ready,
+        speed: 0,
         updatePosition: const Duration(milliseconds: 420000),
       ));
       await service.stop();
@@ -1058,6 +1068,65 @@ void main() {
       expect(podcastService.savedQueue.single.position, 420000);
 
       await sub.cancel();
+    });
+
+    test('moveUpNextEpisode and sortUpNext update currentBrowseQueueIndex and audioHandler queue', () async {
+      final podA = _pod('pod-a', 'Alpha Pod');
+      final podB = _pod('pod-b', 'Beta Pod');
+      final ep1 = _ep(
+        'ep-1',
+        pguid: 'pod-a',
+        podcast: 'Alpha Pod',
+        publicationDate: DateTime(2026, 3, 1),
+        downloadState: DownloadState.downloaded,
+      );
+      final ep2 = _ep(
+        'ep-2',
+        pguid: 'pod-b',
+        podcast: 'Beta Pod',
+        publicationDate: DateTime(2026, 2, 1),
+        downloadState: DownloadState.downloaded,
+      );
+      final ep3 = _ep(
+        'ep-3',
+        pguid: 'pod-a',
+        podcast: 'Alpha Pod',
+        publicationDate: DateTime(2026, 1, 1),
+        downloadState: DownloadState.downloaded,
+      );
+      final repository = _FakeRepository(
+        episodes: [ep1, ep2, ep3],
+        downloads: [ep1, ep2, ep3],
+        podcasts: [podA, podB],
+      );
+      final podcastService = _FakePodcastService(repository: repository, initialQueue: [ep1, ep2, ep3]);
+      final audioHandler = _TestAudioHandler();
+      final service = DefaultAudioPlayerService(
+        repository: repository,
+        settingsService: MockSettingsService(),
+        podcastService: podcastService,
+        downloadService: _FakeDownloadService(),
+        audioHandler: audioHandler,
+      );
+
+      await service.queueState.first;
+      await service.playEpisode(episode: ep1);
+      expect(service.currentBrowseQueueIndex, 0);
+
+      await service.moveUpNextEpisode(ep1, 0, 2);
+      expect(service.currentBrowseQueueIndex, 2);
+      expect(
+        audioHandler.queue.value.map((e) => e.id).toList(),
+        ['episode:ep-2', 'episode:ep-3', 'episode:ep-1'],
+      );
+
+      // Sort byPodcast: Alpha Pod (oldest ep-3, then ep-1), then Beta Pod (ep-2) -> ep-1 is index 1
+      await service.sortUpNext(QueueSortOrder.byPodcast);
+      expect(service.currentBrowseQueueIndex, 1);
+      expect(
+        audioHandler.queue.value.map((e) => e.id).toList(),
+        ['episode:ep-3', 'episode:ep-1', 'episode:ep-2'],
+      );
     });
   });
 

@@ -156,20 +156,18 @@ class EpisodeToolBar extends StatelessWidget {
                               : L.of(context)!.semantics_add_to_queue,
                           size: 20,
                         ),
-                        onPressed: data.playing?.guid == currentEpisode.guid
-                            ? null
-                            : () {
-                                if (queued) {
-                                  queueBloc.queueEvent(QueueRemoveEvent(episode: currentEpisode));
-                                } else {
-                                  queueWithMobileDataCheck(
-                                    context: context,
-                                    queueBloc: queueBloc,
-                                    event: QueueAddEvent(episode: currentEpisode),
-                                    alreadyDownloaded: currentEpisode.downloaded,
-                                  );
-                                }
-                              },
+                        onPressed: () {
+                          if (queued) {
+                            queueBloc.queueEvent(QueueRemoveEvent(episode: currentEpisode));
+                          } else {
+                            queueWithMobileDataCheck(
+                              context: context,
+                              queueBloc: queueBloc,
+                              event: QueueAddEvent(episode: currentEpisode),
+                              alreadyDownloaded: currentEpisode.downloaded,
+                            );
+                          }
+                        },
                       ),
                       IconButton(
                         visualDensity: VisualDensity.compact,

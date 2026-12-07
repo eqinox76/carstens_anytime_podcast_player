@@ -25,7 +25,7 @@ For each subscribed podcast with `autoDownloadCount > 0`:
 - When an auto-downloaded episode finishes downloading (`DownloadState.downloaded`, 100%), it is automatically appended to the playback queue via `AudioPlayerService.addUpNextEpisode` and persisted.
 - Manual queueing initiates downloads directly (see [unified-queue-downloads.md](unified-queue-downloads.md)).
 - Episodes that fail, are cancelled, are deleted, or are marked played before download finishes are not queued, and `queueAfterDownload` is cleared.
-- Duplicates and the currently playing episode are skipped by `addUpNextEpisode`.
+- Duplicates are skipped by `addUpNextEpisode`.
 
 ### Deleted Episodes & Cleanup
 - **Deleted episodes:** Marked as played so they are not re-downloaded on subsequent runs (`markDeletedEpisodesAsPlayed` defaults to `true`, and deleting an episode from a subscription with auto-download enabled marks it as played).

@@ -191,64 +191,47 @@ class QueueControl extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final audioBloc = Provider.of<AudioBloc>(context);
     final queueBloc = Provider.of<QueueBloc>(context, listen: false);
 
     return SizedBox(
       height: 48.0,
       width: 48.0,
-      child: StreamBuilder<_PlayerControlState>(
-          stream: Rx.combineLatest2(audioBloc.playingState!, audioBloc.nowPlaying!,
-              (AudioState audioState, Episode? episode) => _PlayerControlState(audioState, episode)),
-          builder: (context, snapshot) {
-            final isNowPlaying = snapshot.hasData && snapshot.data!.episode?.guid == episode.guid;
+      child: _buildControl(context, queueBloc),
+    );
+  }
 
-            if (isNowPlaying) {
-              return Opacity(
-                opacity: 0.2,
-                child: DownloadButton(
-                  onPressed: () {},
-                  title: episode.title!,
-                  icon: episode.downloaded ? Icons.playlist_add_check : Icons.playlist_add,
-                  percent: 0,
-                  label: L.of(context)!.semantics_add_to_queue,
-                ),
-              );
-            }
+  Widget _buildControl(BuildContext context, QueueBloc queueBloc) {
+    if (episode.downloadState == DownloadState.queued || episode.downloadState == DownloadState.downloading) {
+      return DownloadButton(
+        onPressed: () => queueBloc.queueEvent(QueueRemoveEvent(episode: episode)),
+        title: episode.title!,
+        icon: Icons.timer_outlined,
+        percent: episode.downloadPercentage ?? 0,
+        label: L.of(context)!.semantics_remove_from_queue,
+      );
+    }
 
-            if (episode.downloadState == DownloadState.queued || episode.downloadState == DownloadState.downloading) {
-              return DownloadButton(
-                onPressed: () => queueBloc.queueEvent(QueueRemoveEvent(episode: episode)),
-                title: episode.title!,
-                icon: Icons.timer_outlined,
-                percent: episode.downloadPercentage ?? 0,
-                label: L.of(context)!.semantics_remove_from_queue,
-              );
-            }
+    if (queued || episode.downloaded) {
+      return DownloadButton(
+        onPressed: () => queueBloc.queueEvent(QueueRemoveEvent(episode: episode)),
+        title: episode.title!,
+        icon: Icons.playlist_add_check,
+        percent: 0,
+        label: L.of(context)!.semantics_remove_from_queue,
+      );
+    }
 
-            if (queued || episode.downloaded) {
-              return DownloadButton(
-                onPressed: () => queueBloc.queueEvent(QueueRemoveEvent(episode: episode)),
-                title: episode.title!,
-                icon: Icons.playlist_add_check,
-                percent: 0,
-                label: L.of(context)!.semantics_remove_from_queue,
-              );
-            }
-
-            return DownloadButton(
-              onPressed: () => queueWithMobileDataCheck(
-                context: context,
-                queueBloc: queueBloc,
-                event: QueueAddEvent(episode: episode),
-                alreadyDownloaded: episode.downloaded,
-              ),
-              title: episode.title!,
-              icon: Icons.playlist_add,
-              percent: 0,
-              label: L.of(context)!.semantics_add_to_queue,
-            );
-          }),
+    return DownloadButton(
+      onPressed: () => queueWithMobileDataCheck(
+        context: context,
+        queueBloc: queueBloc,
+        event: QueueAddEvent(episode: episode),
+        alreadyDownloaded: episode.downloaded,
+      ),
+      title: episode.title!,
+      icon: Icons.playlist_add,
+      percent: 0,
+      label: L.of(context)!.semantics_add_to_queue,
     );
   }
 }

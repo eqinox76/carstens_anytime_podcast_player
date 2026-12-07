@@ -24,7 +24,7 @@ Configured in [`DefaultAudioPlayerService`](../../lib/services/audio/default_aud
   - `queue` (**Queue**, browsable)
   - `subscriptions` (**Subscriptions**, browsable)
 - **Queue (`queue`):**
-  - Lists the currently playing/paused episode first (if any), followed by the remaining queued episodes without duplicates (capped at 50 items to stay well within Android Binder IPC limits).
+  - Mirrors `_queue` directly when the playing episode is queued (keeping its queue position intact), or prepends an unqueued directly-streamed/cold-restored episode at index `0` without duplicates (capped at 50 items to stay well within Android Binder IPC limits).
 - **Subscriptions (`subscriptions`):**
   - Lists subscribed podcasts with favourite subscriptions pinned first, sorted alphabetically (case-insensitive ascending) within each tier (capped at 200 items).
 - **Podcast Episodes (`podcast:<guid>`):**
@@ -39,7 +39,7 @@ Configured in [`DefaultAudioPlayerService`](../../lib/services/audio/default_aud
 ## Playback, Queue Sync & Search
 
 - **Media ID Alignment:** Active `MediaItem.id` uses `episode:<guid>` (matching browse items so Android Auto highlights the currently playing item and updates its browse progress bar), while the playback file/stream URL is carried in `extras['uri']`.
-- **Queue Synchronization:** Queue and episode state updates push the active queue to `_audioHandler.updateQueue(...)` (with `queueTitle = 'Up Next'` and `queueIndex = 0` while active) and emit non-null `{}` notifications on subscribed browse nodes (`queue`, `recent`, `subscriptions`, `podcast:<guid>`).
+- **Queue Synchronization:** Queue and episode state updates push the active queue to `_audioHandler.updateQueue(...)` (with `queueTitle = 'Up Next'` and `queueIndex` matching `currentBrowseQueueIndex` while active) and emit non-null `{}` notifications on subscribed browse nodes (`queue`, `recent`, `subscriptions`, `podcast:<guid>`).
 - **Playback Handlers (`_DefaultAudioPlayerHandler`):**
   - `playFromMediaId`: Plays or resumes a tapped episode, or plays the next unplayed / latest playable episode when given a `podcast:<guid>`.
   - `skipToQueueItem`: Switches playback to the chosen index in the active queue.
