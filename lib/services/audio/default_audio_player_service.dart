@@ -726,29 +726,50 @@ class DefaultAudioPlayerService extends AudioPlayerService {
   }
 
   Future<void> _persistState() async {
-    if (!_initialised) {
+    if (!_initialised || _currentEpisode == null) {
       return;
     }
+
+    final state = _playingState.value;
+    if (state != AudioState.pausing && state != AudioState.playing) {
+      return;
+    }
+
+    final episode = _currentEpisode!;
     final currentPosition = _currentPersistablePositionMs();
 
-    /// We only need to persist if we are paused.
-    if (_playingState.value == AudioState.pausing && _currentEpisode?.id != null) {
+    if (!_cold && _audioHandler.playbackState.value.processingState == AudioProcessingState.ready) {
+      final stored = await repository.findEpisodeByGuid(episode.guid);
+      if (stored != null && stored.played) {
+        return;
+      }
+
+      if (stored != null) {
+        if (currentPosition != stored.position) {
+          stored.position = currentPosition;
+          await repository.saveEpisode(stored);
+        }
+        syncSavedPosition(stored.guid, currentPosition);
+      }
+    }
+
+    if (_currentEpisode?.guid == episode.guid && !_currentEpisode!.played && episode.id != null) {
       await PersistentState.persistState(Persistable(
         pguid: '',
-        episodeId: _currentEpisode!.id!,
+        episodeId: episode.id!,
         position: currentPosition,
         state: LastState.paused,
       ));
     }
   }
 
-  Future<void> persistPausedState() async {
-    if (!_initialised || _currentEpisode?.id == null) {
+  Future<void> persistPausedState({int? positionMs}) async {
+    if (!_initialised || _currentEpisode == null || _currentEpisode!.played || _currentEpisode!.id == null) {
       return;
     }
 
     try {
-      final currentPosition = _currentPersistablePositionMs();
+      final currentPosition = positionMs ?? _currentPersistablePositionMs();
       await PersistentState.persistState(Persistable(
         pguid: '',
         episodeId: _currentEpisode!.id!,
@@ -796,7 +817,9 @@ class DefaultAudioPlayerService extends AudioPlayerService {
         return;
       }
 
-      episode.position = ps.position;
+      if (ps.position > 0) {
+        episode.position = ps.position;
+      }
       _currentEpisode = episode;
       _cold = true;
       _playingState.add(AudioState.pausing);
@@ -1566,6 +1589,10 @@ class DefaultAudioPlayerService extends AudioPlayerService {
         _currentEpisode = stored;
       }
 
+      if (!complete && _currentEpisode!.played) {
+        return;
+      }
+
       log.fine(
           '_saveCurrentEpisodePosition(): Current position is $currentPosition - stored position is ${_currentEpisode!.position} complete is $complete');
 
@@ -1727,6 +1754,7 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
   AudioPipeline? _audioPipeline;
   late AudioPlayer _player;
   MediaItem? _currentItem;
+  bool _itemLoaded = false;
   late final AudioInterruptionController _interruptionController;
   late final Future<void> _audioSessionConfigured;
 
@@ -1809,6 +1837,7 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
       log.fine(error.toString());
 
       _interruptionController.clearTransientInterruption();
+      _itemLoaded = false;
       _player.stop();
     });
   }
@@ -1883,6 +1912,7 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
     if (!autoAdvance) {
       _interruptionController.clearTransientInterruption();
     }
+    _itemLoaded = false;
     _currentItem = mediaItem;
 
     final uri = mediaItem.extras?['uri'] as String? ?? mediaItem.id;
@@ -1930,6 +1960,7 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
           if (!_interruptionController.transientlyInterrupted) {
             _player.play();
           }
+          _itemLoaded = true;
           super.mediaItem.add(_currentItem);
         } catch (e) {
           log.fine('State error ${e.toString()}');
@@ -1975,8 +2006,10 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
     if (wasTransientlyInterrupted) {
       _broadcastPlaybackState();
     }
-    await _savePosition();
-    await service.persistPausedState();
+    final savedPosition = await _savePosition();
+    if (savedPosition != null) {
+      await service.persistPausedState(positionMs: savedPosition);
+    }
   }
 
   @override
@@ -1984,8 +2017,15 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
     log.fine('stop() triggered - saving position');
 
     _interruptionController.clearTransientInterruption();
+    if (_itemLoaded &&
+        (_player.processingState == ProcessingState.ready || _player.processingState == ProcessingState.buffering)) {
+      final savedPosition = await _savePosition();
+      if (savedPosition != null) {
+        await service.persistPausedState(positionMs: savedPosition);
+      }
+    }
+    _itemLoaded = false;
     await _player.stop();
-    await _savePosition();
 
     await super.stop();
   }
@@ -2035,6 +2075,7 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
       case 'queueend':
         log.fine('Received custom action: queue end');
         _interruptionController.clearTransientInterruption();
+        _itemLoaded = false;
         await _player.stop();
         await super.stop();
         break;
@@ -2121,14 +2162,14 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
     );
   }
 
-  Future<void> _savePosition() async {
+  Future<int?> _savePosition() async {
     final eid = _currentItem?.extras?['eid'] as String?;
-    if (_currentItem != null && eid != null) {
+    if (_itemLoaded && _currentItem != null && eid != null) {
       // The episode may have been updated elsewhere - re-fetch it.
-      var currentPosition = playbackState.value.position.inMilliseconds;
+      var currentPosition = _player.position.inMilliseconds;
       var storedEpisode = await repository.findEpisodeByGuid(eid);
 
-      if (storedEpisode != null) {
+      if (storedEpisode != null && !storedEpisode.played) {
         log.fine(
             '_savePosition(): Current position is $currentPosition - stored position is ${storedEpisode.position} on episode ${storedEpisode.title}');
 
@@ -2138,10 +2179,12 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
           await repository.saveEpisode(storedEpisode);
         }
         service.syncSavedPosition(storedEpisode.guid, currentPosition);
+        return currentPosition;
       }
     } else {
       log.fine(' - Cannot save position as episode is null');
     }
+    return null;
   }
 }
 

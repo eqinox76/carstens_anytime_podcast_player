@@ -11,6 +11,7 @@ import 'package:anytime/entities/persistable.dart';
 import 'package:anytime/entities/podcast.dart';
 import 'package:anytime/repository/repository.dart';
 import 'package:anytime/repository/sembast/sembast_repository.dart';
+import 'package:anytime/services/audio/audio_player_service.dart';
 import 'package:anytime/services/audio/default_audio_player_service.dart';
 import 'package:anytime/services/download/download_service.dart';
 import 'package:anytime/services/podcast/podcast_service.dart';
@@ -870,6 +871,136 @@ void main() {
       );
 
       expect(await servicePlayed.getBrowseChildren(DefaultAudioPlayerService.browseQueueId), isEmpty);
+      expect((await PersistentState.fetchState()).state, LastState.none);
+    });
+
+    test('suspend while playing persists position to repository and PersistentState unless played', () async {
+      final ep = _ep('ep-suspend-play', id: 91, duration: 1000, position: 0);
+      final repository = _FakeRepository(episodes: [ep]);
+      final audioHandler = _TestAudioHandler();
+      final service = DefaultAudioPlayerService(
+        repository: repository,
+        settingsService: MockSettingsService(),
+        podcastService: _FakePodcastService(repository: repository),
+        downloadService: _FakeDownloadService(),
+        audioHandler: audioHandler,
+      );
+
+      await service.queueState.first;
+      await service.playEpisode(episode: ep);
+      await service.playingState.firstWhere((s) => s == AudioState.playing);
+
+      audioHandler.playbackState.add(audioHandler.playbackState.value.copyWith(
+        playing: true,
+        processingState: AudioProcessingState.ready,
+        updatePosition: const Duration(milliseconds: 540000),
+      ));
+
+      await service.suspend();
+
+      expect((await repository.findEpisodeByGuid('ep-suspend-play'))?.position, 540000);
+      expect(service.nowPlaying?.position, 540000);
+      final persisted = await PersistentState.fetchState();
+      expect(persisted.state, LastState.paused);
+      expect(persisted.episodeId, 91);
+      expect(persisted.position, 540000);
+
+      // Played episodes must not have their reset position overwritten on suspend
+      deleteStateFile();
+      ep.played = true;
+      ep.position = 0;
+      await repository.saveEpisode(ep);
+
+      audioHandler.playbackState.add(audioHandler.playbackState.value.copyWith(
+        playing: true,
+        processingState: AudioProcessingState.ready,
+        updatePosition: const Duration(milliseconds: 590000),
+      ));
+
+      await service.suspend();
+
+      expect((await repository.findEpisodeByGuid('ep-suspend-play'))?.position, 0);
+      expect((await PersistentState.fetchState()).state, LastState.none);
+    });
+
+    test('cold restore preserves non-zero repository position when PersistentState has position 0', () async {
+      final coldEp = _ep('ep-zero-state', id: 92, position: 320000);
+      await PersistentState.persistState(Persistable(
+        pguid: '',
+        episodeId: 92,
+        position: 0,
+        state: LastState.paused,
+      ));
+
+      final repository = _FakeRepository(episodes: [coldEp]);
+      final service = DefaultAudioPlayerService(
+        repository: repository,
+        settingsService: MockSettingsService(),
+        podcastService: _FakePodcastService(repository: repository),
+        downloadService: _FakeDownloadService(),
+        audioHandler: _TestAudioHandler(),
+      );
+
+      final resumed = await service.resume();
+      expect(resumed?.guid, 'ep-zero-state');
+      expect(resumed?.position, 320000);
+    });
+
+    test('stop() preserves played status and zero position when episode was already marked played', () async {
+      final ep = _ep('ep-stop-played', id: 93, duration: 1000, position: 0);
+      final repository = _FakeRepository(episodes: [ep]);
+      final audioHandler = _TestAudioHandler();
+      final service = DefaultAudioPlayerService(
+        repository: repository,
+        settingsService: MockSettingsService(),
+        podcastService: _FakePodcastService(repository: repository),
+        downloadService: _FakeDownloadService(),
+        audioHandler: audioHandler,
+      );
+
+      await service.queueState.first;
+      await service.playEpisode(episode: ep);
+      audioHandler.playbackState.add(audioHandler.playbackState.value.copyWith(
+        playing: true,
+        processingState: AudioProcessingState.ready,
+        updatePosition: const Duration(milliseconds: 180000),
+      ));
+
+      ep.played = true;
+      ep.position = 0;
+      await repository.saveEpisode(ep);
+
+      await service.stop();
+
+      final stored = await repository.findEpisodeByGuid('ep-stop-played');
+      expect(stored?.played, isTrue);
+      expect(stored?.position, 0);
+    });
+
+    test('persistPausedState writes explicit positionMs when unplayed and skips when played', () async {
+      final ep = _ep('ep-persist-explicit', id: 94, duration: 1000, position: 0);
+      final repository = _FakeRepository(episodes: [ep]);
+      final service = DefaultAudioPlayerService(
+        repository: repository,
+        settingsService: MockSettingsService(),
+        podcastService: _FakePodcastService(repository: repository),
+        downloadService: _FakeDownloadService(),
+        audioHandler: _TestAudioHandler(),
+      );
+
+      await service.queueState.first;
+      await service.playEpisode(episode: ep);
+
+      await service.persistPausedState(positionMs: 245000);
+      final persisted = await PersistentState.fetchState();
+      expect(persisted.state, LastState.paused);
+      expect(persisted.position, 245000);
+
+      deleteStateFile();
+      ep.played = true;
+      await repository.saveEpisode(ep);
+
+      await service.persistPausedState(positionMs: 250000);
       expect((await PersistentState.fetchState()).state, LastState.none);
     });
 
