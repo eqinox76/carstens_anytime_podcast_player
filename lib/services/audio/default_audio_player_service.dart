@@ -24,6 +24,7 @@ import 'package:anytime/state/persistent_state.dart';
 import 'package:anytime/state/queue_event_state.dart';
 import 'package:anytime/state/transcript_state_event.dart';
 import 'package:audio_service/audio_service.dart';
+import 'package:audio_session/audio_session.dart';
 import 'package:collection/collection.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:logging/logging.dart';
@@ -261,7 +262,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
   ///
   /// If we have a downloaded copy of the requested episode we will use that; otherwise we will stream the
   /// episode directly.
-  Future<void> _playNextEpisode({required Episode episode, bool? resume}) async {
+  Future<void> _playNextEpisode({required Episode episode, bool? resume, bool autoAdvance = false}) async {
     if (episode.guid != '' && _initialised) {
       var uri = (await _generateEpisodeUri(episode))!;
 
@@ -318,7 +319,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
         // Load ancillary items
         _loadEpisodeAncillaryItems();
 
-        await _audioHandler.playMediaItem(_episodeToMediaItem(_currentEpisode!, uri));
+        await _audioHandler.playMediaItem(_episodeToMediaItem(_currentEpisode!, uri, autoAdvance: autoAdvance));
 
         _currentEpisode!.duration = _audioHandler.mediaItem.value?.duration?.inSeconds ?? 0;
 
@@ -728,7 +729,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
     _updateTranscriptState();
   }
 
-  MediaItem _episodeToMediaItem(Episode episode, String uri) {
+  MediaItem _episodeToMediaItem(Episode episode, String uri, {bool autoAdvance = false}) {
     return MediaItem(
       id: uri,
       title: episode.title ?? 'Unknown Title',
@@ -742,6 +743,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
         'trim': _trimSilence,
         'boost': _volumeBoost,
         'eid': episode.guid,
+        'autoAdvance': autoAdvance,
       },
     );
   }
@@ -850,7 +852,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
       _currentEpisode = null;
       var ep = _queue.removeAt(0);
 
-      await _playNextEpisode(episode: ep);
+      await _playNextEpisode(episode: ep, autoAdvance: true);
 
       _updateQueueState();
     }
@@ -1161,6 +1163,8 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
   AudioPipeline? _audioPipeline;
   late AudioPlayer _player;
   MediaItem? _currentItem;
+  late final AudioInterruptionController _interruptionController;
+  late final Future<void> _audioSessionConfigured;
 
   static const MediaControl rewindControl = MediaControl(
     androidIcon: 'drawable/ic_action_rewind_10',
@@ -1190,10 +1194,12 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
       _player = AudioPlayer(
         audioPipeline: _audioPipeline,
         userAgent: Environment.userAgent(),
+        handleInterruptions: false,
       );
     } else {
       _player = AudioPlayer(
           userAgent: Environment.userAgent(),
+          handleInterruptions: false,
           useProxyForRequestHeaders: false,
           audioLoadConfiguration: const AudioLoadConfiguration(
             androidLoadControl: AndroidLoadControl(
@@ -1202,6 +1208,27 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
             darwinLoadControl: DarwinLoadControl(),
           ));
     }
+
+    _interruptionController = AudioInterruptionController(
+      isPlayerPlaying: () => _player.playing,
+      pausePlayer: () => unawaited(
+        _player.pause().catchError((Object e, StackTrace s) {
+          log.warning('Failed to pause on audio interruption', e, s);
+        }),
+      ),
+      resumePlayer: () => unawaited(
+        _player.play().catchError((Object e, StackTrace s) {
+          log.warning('Failed to resume after audio interruption', e, s);
+        }),
+      ),
+      pauseSession: () => unawaited(
+        pause().catchError((Object e, StackTrace s) {
+          log.warning('Failed to pause playback', e, s);
+        }),
+      ),
+      broadcastState: _broadcastPlaybackState,
+    );
+    _audioSessionConfigured = _configureAudioSession();
 
     /// List to events from the player itself, transform the player event to an audio service one
     /// and hand it off to the playback state stream to inform our client(s).
@@ -1215,12 +1242,38 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
       log.fine('Playback error received');
       log.fine(error.toString());
 
+      _interruptionController.clearTransientInterruption();
       _player.stop();
     });
   }
 
+  Future<void> _configureAudioSession() async {
+    try {
+      final session = await AudioSession.instance;
+      await session.configure(podcastAudioSessionConfiguration);
+      session.becomingNoisyEventStream.listen((_) {
+        _interruptionController.handleBecomingNoisy();
+      });
+      session.interruptionEventStream.listen(_interruptionController.handleInterruption);
+    } catch (e, s) {
+      log.warning('Failed to configure audio session', e, s);
+    }
+  }
+
+  void _broadcastPlaybackState() {
+    if (playbackState.isClosed) {
+      log.warning('WARN: Playback state is already closed.');
+    } else {
+      playbackState.add(_transformEvent(_player.playbackEvent));
+    }
+  }
+
   @override
   Future<void> playMediaItem(MediaItem mediaItem) async {
+    final autoAdvance = mediaItem.extras?['autoAdvance'] as bool? ?? false;
+    if (!autoAdvance) {
+      _interruptionController.clearTransientInterruption();
+    }
     _currentItem = mediaItem;
 
     var downloaded = mediaItem.extras!['downloaded'] as bool? ?? true;
@@ -1241,6 +1294,7 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
         : AudioSource.uri(Uri.parse(mediaItem.id), tag: mediaItem.id);
 
     try {
+      await _audioSessionConfigured;
       var duration = await _player.setAudioSource(source, initialPosition: start);
 
       /// As duration returned from the player library can be different from the duration in the feed - usually
@@ -1263,7 +1317,9 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
             volumeBoost(boost);
           }
 
-          _player.play();
+          if (!_interruptionController.transientlyInterrupted) {
+            _player.play();
+          }
         } catch (e) {
           log.fine('State error ${e.toString()}');
         }
@@ -1291,20 +1347,27 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
   Future<void> play() async {
     log.fine('play() triggered');
 
+    _interruptionController.clearTransientInterruption();
+    await _audioSessionConfigured;
     await _player.play();
   }
 
   @override
   Future<void> pause() async {
     log.fine('pause() triggered - saving position');
-    await _savePosition();
+    final wasTransientlyInterrupted = _interruptionController.clearTransientInterruption();
     await _player.pause();
+    if (wasTransientlyInterrupted) {
+      _broadcastPlaybackState();
+    }
+    await _savePosition();
   }
 
   @override
   Future<void> stop() async {
     log.fine('stop() triggered - saving position');
 
+    _interruptionController.clearTransientInterruption();
     await _player.stop();
     await _savePosition();
 
@@ -1355,11 +1418,13 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
         return volumeBoost(t);
       case 'queueend':
         log.fine('Received custom action: queue end');
+        _interruptionController.clearTransientInterruption();
         await _player.stop();
         await super.stop();
         break;
       case 'sleep':
         log.fine('Received custom action: sleep end of episode');
+        final wasTransientlyInterrupted = _interruptionController.clearTransientInterruption();
         // We need to wind back a several milliseconds to stop just_audio
         // from sending more complete events on iOS when we pause.
         var position = _player.position.inMilliseconds - 200;
@@ -1370,6 +1435,9 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
 
         await _player.seek(Duration(milliseconds: position));
         await _player.pause();
+        if (wasTransientlyInterrupted) {
+          _broadcastPlaybackState();
+        }
         break;
     }
   }
@@ -1412,25 +1480,27 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
             MediaAction.seekBackward,
           };
 
+    final isPlaying = _interruptionController.effectivePlaying;
+
     return PlaybackState(
       controls: [
         rewindControl,
-        if (_player.playing) MediaControl.pause else MediaControl.play,
+        if (isPlaying) MediaControl.pause else MediaControl.play,
         fastforwardControl,
       ],
       systemActions: systemActions,
       androidCompactActionIndices: const [0, 1, 2],
       processingState: {
-        ProcessingState.idle: _player.playing ? AudioProcessingState.ready : AudioProcessingState.idle,
+        ProcessingState.idle: isPlaying ? AudioProcessingState.ready : AudioProcessingState.idle,
         ProcessingState.loading: AudioProcessingState.loading,
         ProcessingState.buffering: AudioProcessingState.buffering,
         ProcessingState.ready: AudioProcessingState.ready,
         ProcessingState.completed: AudioProcessingState.completed,
       }[_player.processingState]!,
-      playing: _player.playing,
+      playing: isPlaying,
       updatePosition: _player.position,
       bufferedPosition: _player.bufferedPosition,
-      speed: _player.speed,
+      speed: _interruptionController.effectiveSpeed(_player.speed),
       queueIndex: event.currentIndex,
     );
   }
@@ -1484,4 +1554,80 @@ void sortQueueEpisodes(
         return dateA.compareTo(dateB);
     }
   });
+}
+
+const AudioSessionConfiguration podcastAudioSessionConfiguration = AudioSessionConfiguration.speech();
+
+/// Coordinates audio interruptions so transient focus losses (such as navigation
+/// prompts) pause the underlying player while keeping the foreground media
+/// session alive until playback resumes or is explicitly paused.
+class AudioInterruptionController {
+  final bool Function() isPlayerPlaying;
+  final void Function() pausePlayer;
+  final void Function() resumePlayer;
+  final void Function() pauseSession;
+  final void Function() broadcastState;
+
+  bool _transientlyInterrupted = false;
+
+  AudioInterruptionController({
+    required this.isPlayerPlaying,
+    required this.pausePlayer,
+    required this.resumePlayer,
+    required this.pauseSession,
+    required this.broadcastState,
+  });
+
+  bool get transientlyInterrupted => _transientlyInterrupted;
+
+  bool get effectivePlaying => isPlayerPlaying() || _transientlyInterrupted;
+
+  double effectiveSpeed(double playerSpeed) => _transientlyInterrupted ? 0.0 : playerSpeed;
+
+  void handleBecomingNoisy() {
+    if (isPlayerPlaying() || _transientlyInterrupted) {
+      pauseSession();
+    }
+  }
+
+  void handleInterruption(AudioInterruptionEvent event) {
+    if (event.begin) {
+      switch (event.type) {
+        case AudioInterruptionType.pause:
+        case AudioInterruptionType.duck:
+          if (isPlayerPlaying()) {
+            _transientlyInterrupted = true;
+            pausePlayer();
+          }
+          break;
+        case AudioInterruptionType.unknown:
+          if (isPlayerPlaying() || _transientlyInterrupted) {
+            pauseSession();
+          }
+          break;
+      }
+    } else {
+      switch (event.type) {
+        case AudioInterruptionType.pause:
+        case AudioInterruptionType.duck:
+          if (_transientlyInterrupted) {
+            _transientlyInterrupted = false;
+            resumePlayer();
+          }
+          break;
+        case AudioInterruptionType.unknown:
+          if (_transientlyInterrupted) {
+            _transientlyInterrupted = false;
+            broadcastState();
+          }
+          break;
+      }
+    }
+  }
+
+  bool clearTransientInterruption() {
+    final wasInterrupted = _transientlyInterrupted;
+    _transientlyInterrupted = false;
+    return wasInterrupted;
+  }
 }
