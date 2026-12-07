@@ -37,6 +37,20 @@ import 'package:rxdart/rxdart.dart';
 /// package to run the audio layer as a service to allow background play, and playback
 /// is handled by the [just_audio](https://pub.dev/packages/just_audio) package.
 class DefaultAudioPlayerService extends AudioPlayerService {
+  static const String browseQueueId = 'queue';
+  static const String browseSubscriptionsId = 'subscriptions';
+  static const String podcastMediaIdPrefix = 'podcast:';
+  static const String episodeMediaIdPrefix = 'episode:';
+  static const int maxBrowseItems = 50;
+  static const int maxSubscriptionBrowseItems = 200;
+  static const int maxSearchItems = 30;
+  static const String _extraSearchSupported = 'android.media.browse.SEARCH_SUPPORTED';
+  static const String _extraCompletionStatus = 'android.media.extra.PLAYBACK_STATUS';
+  static const String _extraCompletionPercentage = 'androidx.media.MediaItem.Extras.COMPLETION_PERCENTAGE';
+
+  static String episodeMediaId(String guid) => '$episodeMediaIdPrefix$guid';
+  static String podcastMediaId(String guid) => '$podcastMediaIdPrefix$guid';
+
   final zeroDuration = const Duration(seconds: 0);
   final log = Logger('DefaultAudioPlayerService');
   final Repository repository;
@@ -65,6 +79,9 @@ class DefaultAudioPlayerService extends AudioPlayerService {
 
   /// Subscription to the sleep ticker.
   StreamSubscription<int>? _sleepSubscription;
+
+  /// Lazy subscription to podcast changes for Android Auto subscriptions browse updates.
+  StreamSubscription<Podcast>? _podcastBrowseSubscription;
 
   /// Stream showing our current playing state.
   final BehaviorSubject<AudioState> _playingState = BehaviorSubject<AudioState>.seeded(AudioState.none);
@@ -97,6 +114,9 @@ class DefaultAudioPlayerService extends AudioPlayerService {
   final _queueLoaded = Completer<void>();
 
   final _sleepState = BehaviorSubject<Sleep>();
+  final Map<String, BehaviorSubject<Map<String, dynamic>>> _browseChildrenSubjects =
+      <String, BehaviorSubject<Map<String, dynamic>>>{};
+  Future<void>? _coldRestoreFuture;
 
   DefaultAudioPlayerService({
     required this.repository,
@@ -117,6 +137,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
 
     AudioService.init(
       builder: () => _DefaultAudioPlayerHandler(
+        service: this,
         repository: repository,
         settings: settingsService,
         podcastService: podcastService,
@@ -129,6 +150,12 @@ class DefaultAudioPlayerService extends AudioPlayerService {
         androidStopForegroundOnPause: true,
         rewindInterval: Duration(seconds: 10),
         fastForwardInterval: Duration(seconds: 30),
+        androidBrowsableRootExtras: <String, dynamic>{
+          AndroidContentStyle.supportedKey: true,
+          AndroidContentStyle.playableHintKey: AndroidContentStyle.listItemHintValue,
+          AndroidContentStyle.browsableHintKey: AndroidContentStyle.listItemHintValue,
+          _extraSearchSupported: true,
+        },
       ),
     ).then((value) {
       _audioHandler = value;
@@ -177,12 +204,22 @@ class DefaultAudioPlayerService extends AudioPlayerService {
             await podcastService.saveQueue(_queue);
           }
         }
+
+        final pguid = updated.pguid;
+        if (pguid != null && pguid.isNotEmpty) {
+          _notifyBrowseChildrenChanged([podcastMediaId(pguid)]);
+        }
       } else if (event is EpisodeDeleteState) {
         final before = _queue.length;
         _queue.removeWhere((e) => e.guid == event.episode.guid);
         if (_queue.length != before) {
           _updateQueueState();
           await podcastService.saveQueue(_queue);
+        }
+
+        final pguid = event.episode.pguid;
+        if (pguid != null && pguid.isNotEmpty) {
+          _notifyBrowseChildrenChanged([podcastMediaId(pguid)]);
         }
       }
     });
@@ -193,7 +230,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
 
   @override
   Future<void> play() {
-    if (_cold) {
+    if (_cold && _currentEpisode != null) {
       _cold = false;
 
       log.fine('Playing episode from cold ${_currentEpisode?.title}');
@@ -264,11 +301,16 @@ class DefaultAudioPlayerService extends AudioPlayerService {
   /// episode directly.
   Future<void> _playNextEpisode({required Episode episode, bool? resume, bool autoAdvance = false}) async {
     if (episode.guid != '' && _initialised) {
-      var uri = (await _generateEpisodeUri(episode))!;
+      final uri = await _generateEpisodeUri(episode);
+      if (uri == null || uri.isEmpty) {
+        log.fine('ERROR: Attempting to play an episode with no URI');
+        return;
+      }
 
       log.info('Playing new episode ${episode.id} - ${episode.title} from position ${episode.position}');
       log.fine(' - $uri');
 
+      _cold = false;
       _playingState.add(AudioState.buffering);
       _playbackSpeed = settingsService.playbackSpeed;
       _trimSilence = settingsService.trimSilence;
@@ -306,6 +348,8 @@ class DefaultAudioPlayerService extends AudioPlayerService {
           _currentEpisode!.position = podcast.skipBeginningSeconds * 1000;
         }
       }
+
+      await _clearPersistentState();
 
       /// Update the state of the queue.
       _updateQueueState();
@@ -540,9 +584,17 @@ class DefaultAudioPlayerService extends AudioPlayerService {
 
   @override
   Future<void> stop() async {
+    if (_initialised &&
+        !_cold &&
+        _currentEpisode != null &&
+        _audioHandler.playbackState.value.processingState == AudioProcessingState.ready) {
+      await _saveCurrentEpisodePosition();
+    }
     final previous = _currentEpisode;
     _currentEpisode = null;
+    _cold = false;
     await _requeueInterruptedEpisode(previous);
+    await _clearPersistentState();
     _updateQueueState();
     _updateEpisodeState();
     await podcastService.saveQueue(_queue);
@@ -583,38 +635,27 @@ class DefaultAudioPlayerService extends AudioPlayerService {
   @override
   Future<void> suspend() async {
     _stopPositionTicker();
-    _persistState();
+    await _persistState();
   }
 
   @override
   Future<Episode?> resume() async {
     /// If _episode is null, we must have stopped whilst still active or we were killed.
     if (_currentEpisode == null) {
-      if (_initialised && _audioHandler.mediaItem.value != null) {
-        if (_audioHandler.playbackState.value.processingState != AudioProcessingState.idle) {
-          final extras = _audioHandler.mediaItem.value?.extras;
+      if (_initialised &&
+          _audioHandler.mediaItem.value != null &&
+          _audioHandler.playbackState.value.processingState != AudioProcessingState.idle) {
+        final extras = _audioHandler.mediaItem.value?.extras;
 
-          if (extras != null && extras['eid'] != null) {
-            _currentEpisode = await repository.findEpisodeByGuid(extras['eid'] as String);
+        if (extras != null && extras['eid'] != null) {
+          _currentEpisode = await repository.findEpisodeByGuid(extras['eid'] as String);
 
-            if (_currentEpisode != null) {
-              _currentEpisode!.position = _audioHandler.playbackState.value.position.inMilliseconds;
-            }
+          if (_currentEpisode != null) {
+            _currentEpisode!.position = _audioHandler.playbackState.value.position.inMilliseconds;
           }
         }
       } else {
-        // Let's see if we have a persisted state
-        var ps = await PersistentState.fetchState();
-
-        if (ps.state == LastState.paused) {
-          _currentEpisode = await repository.findEpisodeById(ps.episodeId);
-          _currentEpisode!.position = ps.position;
-          _playingState.add(AudioState.pausing);
-
-          updateCurrentPosition(_currentEpisode);
-
-          _cold = true;
-        }
+        await _ensureColdEpisodeRestored();
       }
     } else {
       final playbackState = _audioHandler.playbackState.value;
@@ -622,14 +663,17 @@ class DefaultAudioPlayerService extends AudioPlayerService {
 
       // If we have no state we'll have to assume we stopped whilst suspended.
       if (basicState == AudioProcessingState.idle) {
-        /// We will have to assume we have stopped.
-        _playingState.add(AudioState.stopped);
+        /// We will have to assume we have stopped unless restored from cold pause.
+        if (_cold) {
+          _playingState.add(AudioState.pausing);
+          updateCurrentPosition(_currentEpisode);
+        } else {
+          _playingState.add(AudioState.stopped);
+        }
       } else if (basicState == AudioProcessingState.ready) {
         _startPositionTicker();
       }
     }
-
-    await PersistentState.clearState();
 
     if (_currentEpisode != null) {
       final beforeLength = _queue.length;
@@ -640,7 +684,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
     }
 
     _updateQueueState();
-    _episodeEvent.sink.add(_currentEpisode);
+    _updateEpisodeState();
 
     return Future.value(_currentEpisode);
   }
@@ -661,6 +705,8 @@ class DefaultAudioPlayerService extends AudioPlayerService {
 
   void _updateQueueState() {
     _queueState.add(QueueListState(playing: _currentEpisode, queue: _queue, sortOrder: _queueSortOrder));
+    _syncAudioHandlerQueue();
+    _notifyBrowseChildrenChanged(const [browseQueueId, AudioService.recentRootId]);
   }
 
   Future<String?> _generateEpisodeUri(Episode episode) async {
@@ -675,17 +721,525 @@ class DefaultAudioPlayerService extends AudioPlayerService {
     return uri;
   }
 
+  int _currentPersistablePositionMs() {
+    return _cold ? (_currentEpisode?.position ?? 0) : _audioHandler.playbackState.value.position.inMilliseconds;
+  }
+
   Future<void> _persistState() async {
-    var currentPosition = _audioHandler.playbackState.value.position.inMilliseconds;
+    if (!_initialised) {
+      return;
+    }
+    final currentPosition = _currentPersistablePositionMs();
 
     /// We only need to persist if we are paused.
-    if (_playingState.value == AudioState.pausing) {
+    if (_playingState.value == AudioState.pausing && _currentEpisode?.id != null) {
       await PersistentState.persistState(Persistable(
         pguid: '',
         episodeId: _currentEpisode!.id!,
         position: currentPosition,
         state: LastState.paused,
       ));
+    }
+  }
+
+  Future<void> persistPausedState() async {
+    if (!_initialised || _currentEpisode?.id == null) {
+      return;
+    }
+
+    try {
+      final currentPosition = _currentPersistablePositionMs();
+      await PersistentState.persistState(Persistable(
+        pguid: '',
+        episodeId: _currentEpisode!.id!,
+        position: currentPosition,
+        state: LastState.paused,
+      ));
+    } catch (e, s) {
+      log.warning('Failed to persist paused state', e, s);
+    }
+  }
+
+  void syncSavedPosition(String guid, int positionMs) {
+    if (_currentEpisode?.guid == guid && _currentEpisode!.position != positionMs) {
+      _currentEpisode!.position = positionMs;
+      _updateQueueState();
+      updateCurrentPosition(_currentEpisode);
+    }
+  }
+
+  Future<void> _clearPersistentState() async {
+    try {
+      await PersistentState.clearState();
+    } catch (_) {}
+  }
+
+  Future<void> _ensureColdEpisodeRestored() {
+    if (_currentEpisode != null) {
+      return Future<void>.value();
+    }
+    return _coldRestoreFuture ??= _restoreColdEpisode().whenComplete(() {
+      _coldRestoreFuture = null;
+    });
+  }
+
+  Future<void> _restoreColdEpisode() async {
+    try {
+      final ps = await PersistentState.fetchState();
+      if (ps.state != LastState.paused) {
+        return;
+      }
+
+      final episode = await repository.findEpisodeById(ps.episodeId);
+      if (episode == null || episode.played) {
+        await _clearPersistentState();
+        return;
+      }
+
+      episode.position = ps.position;
+      _currentEpisode = episode;
+      _cold = true;
+      _playingState.add(AudioState.pausing);
+      updateCurrentPosition(_currentEpisode);
+
+      _queue.removeWhere((e) => e.guid == episode.guid);
+      _updateQueueState();
+      _updateEpisodeState();
+    } catch (e, s) {
+      log.warning('Failed to restore cold episode state', e, s);
+    }
+  }
+
+  String? _firstNonEmpty(String? a, [String? b, String? c]) {
+    if (a != null && a.isNotEmpty) return a;
+    if (b != null && b.isNotEmpty) return b;
+    if (c != null && c.isNotEmpty) return c;
+    return null;
+  }
+
+  Uri? _parseArtUri(String? url) {
+    if (url == null || url.isEmpty) {
+      return null;
+    }
+    final parsed = Uri.tryParse(url);
+    if (parsed == null || !parsed.hasScheme) {
+      return null;
+    }
+    return parsed;
+  }
+
+  List<Episode> _browseQueueEpisodes() {
+    return <Episode>[
+      if (_currentEpisode != null) _currentEpisode!,
+      ..._queue.where((e) => e.guid != _currentEpisode?.guid),
+    ];
+  }
+
+  void _notifyBrowseChildrenChanged(Iterable<String> parentIds) {
+    for (final parentId in parentIds) {
+      final subject = _browseChildrenSubjects[parentId];
+      if (subject != null && !subject.isClosed) {
+        subject.add(const <String, dynamic>{});
+      }
+    }
+  }
+
+  void _syncAudioHandlerQueue() {
+    if (!_initialised) {
+      return;
+    }
+
+    final items = _browseQueueEpisodes().take(maxBrowseItems).map((e) => _episodeToBrowseMediaItem(e)).toList();
+    _audioHandler.updateQueue(items);
+  }
+
+  MediaItem _episodeToBrowseMediaItem(Episode episode, {String? fallbackArtUrl}) {
+    final artUrl = _firstNonEmpty(episode.imageUrl, episode.thumbImageUrl, fallbackArtUrl);
+
+    final int completionStatus;
+    double? completionPercentage;
+    if (episode.played) {
+      completionStatus = 2;
+    } else if (episode.position > 0) {
+      completionStatus = 1;
+      if (episode.duration > 0) {
+        completionPercentage = (episode.position / (episode.duration * 1000.0)).clamp(0.0, 1.0);
+      }
+    } else {
+      completionStatus = 0;
+    }
+
+    return MediaItem(
+      id: episodeMediaId(episode.guid),
+      title: episode.title ?? 'Unknown Title',
+      album: episode.podcast,
+      artist: episode.podcast ?? episode.author,
+      duration: episode.duration > 0 ? Duration(seconds: episode.duration) : null,
+      artUri: _parseArtUri(artUrl),
+      playable: true,
+      extras: <String, dynamic>{
+        _extraCompletionStatus: completionStatus,
+        if (completionPercentage != null) _extraCompletionPercentage: completionPercentage,
+      },
+    );
+  }
+
+  Future<List<MediaItem>> getBrowseChildren(
+    String parentMediaId, [
+    Map<String, dynamic>? options,
+  ]) async {
+    if (parentMediaId == AudioService.browsableRootId) {
+      return const <MediaItem>[
+        MediaItem(
+          id: browseQueueId,
+          title: 'Queue',
+          playable: false,
+        ),
+        MediaItem(
+          id: browseSubscriptionsId,
+          title: 'Subscriptions',
+          playable: false,
+        ),
+      ];
+    }
+
+    if (parentMediaId == AudioService.recentRootId) {
+      await _queueLoaded.future;
+      await _ensureColdEpisodeRestored();
+      final recent = _currentEpisode ?? (_queue.isNotEmpty ? _queue.first : null);
+      if (recent == null) {
+        return const <MediaItem>[];
+      }
+      return <MediaItem>[_episodeToBrowseMediaItem(recent)];
+    }
+
+    if (parentMediaId == browseQueueId) {
+      await _queueLoaded.future;
+      await _ensureColdEpisodeRestored();
+      return _browseQueueEpisodes().take(maxBrowseItems).map((e) => _episodeToBrowseMediaItem(e)).toList();
+    }
+
+    if (parentMediaId == browseSubscriptionsId) {
+      final subs = await repository.subscriptions();
+      final sorted = subs.where((p) => p.guid != null && p.guid!.isNotEmpty).toList()
+        ..sort((a, b) {
+          if (a.favourite != b.favourite) {
+            return a.favourite ? -1 : 1;
+          }
+          return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+        });
+
+      return sorted.take(maxSubscriptionBrowseItems).map((p) {
+        final artUrl = _firstNonEmpty(p.imageUrl, p.thumbImageUrl);
+        return MediaItem(
+          id: podcastMediaId(p.guid!),
+          title: p.title,
+          artUri: _parseArtUri(artUrl),
+          playable: false,
+        );
+      }).toList();
+    }
+
+    if (parentMediaId.startsWith(podcastMediaIdPrefix)) {
+      final pguid = parentMediaId.substring(podcastMediaIdPrefix.length);
+      if (pguid.isEmpty) {
+        return const <MediaItem>[];
+      }
+
+      final podcast = await repository.findPodcastByGuid(pguid);
+      var episodes = await repository.findEpisodesByPodcastGuid(
+        pguid,
+        filter: PodcastEpisodeFilter.notPlayed,
+        sort: podcast?.sort ?? PodcastEpisodeSort.none,
+      );
+
+      if (episodes.isEmpty) {
+        episodes = await repository.findEpisodesByPodcastGuid(
+          pguid,
+          filter: PodcastEpisodeFilter.none,
+          sort: podcast?.sort ?? PodcastEpisodeSort.none,
+        );
+      }
+
+      final fallbackArtUrl = _firstNonEmpty(podcast?.imageUrl, podcast?.thumbImageUrl);
+
+      return episodes
+          .take(maxBrowseItems)
+          .map((e) => _episodeToBrowseMediaItem(e, fallbackArtUrl: fallbackArtUrl))
+          .toList();
+    }
+
+    return const <MediaItem>[];
+  }
+
+  ValueStream<Map<String, dynamic>> subscribeToBrowseChildren(String parentMediaId) {
+    final subject = _browseChildrenSubjects.putIfAbsent(
+      parentMediaId,
+      () => BehaviorSubject<Map<String, dynamic>>(),
+    );
+
+    if (parentMediaId == browseSubscriptionsId && _podcastBrowseSubscription == null) {
+      final stream = repository.podcastListener;
+      final listenStream = (stream is ValueStream<Podcast> && stream.hasValue) ? stream.skip(1) : stream;
+      _podcastBrowseSubscription = listenStream.listen((podcast) {
+        _notifyBrowseChildrenChanged([
+          browseSubscriptionsId,
+          if (podcast.guid != null && podcast.guid!.isNotEmpty) podcastMediaId(podcast.guid!),
+        ]);
+      });
+    }
+
+    return subject.stream;
+  }
+
+  Future<MediaItem?> getBrowseMediaItem(String mediaId) async {
+    if (mediaId == browseQueueId) {
+      return const MediaItem(
+        id: browseQueueId,
+        title: 'Queue',
+        playable: false,
+      );
+    }
+
+    if (mediaId == browseSubscriptionsId) {
+      return const MediaItem(
+        id: browseSubscriptionsId,
+        title: 'Subscriptions',
+        playable: false,
+      );
+    }
+
+    if (mediaId.startsWith(podcastMediaIdPrefix)) {
+      final pguid = mediaId.substring(podcastMediaIdPrefix.length);
+      if (pguid.isEmpty) {
+        return null;
+      }
+      final podcast = await repository.findPodcastByGuid(pguid);
+      if (podcast == null) {
+        return null;
+      }
+      final artUrl = _firstNonEmpty(podcast.imageUrl, podcast.thumbImageUrl);
+      return MediaItem(
+        id: podcastMediaId(pguid),
+        title: podcast.title,
+        artUri: _parseArtUri(artUrl),
+        playable: false,
+      );
+    }
+
+    if (mediaId.startsWith(episodeMediaIdPrefix)) {
+      final guid = mediaId.substring(episodeMediaIdPrefix.length);
+      if (guid.isEmpty) {
+        return null;
+      }
+      await _queueLoaded.future;
+      await _ensureColdEpisodeRestored();
+      Episode? episode;
+      if (_currentEpisode?.guid == guid) {
+        episode = _currentEpisode;
+      } else {
+        episode = _queue.firstWhereOrNull((e) => e.guid == guid) ?? await repository.findEpisodeByGuid(guid);
+      }
+      if (episode == null) {
+        return null;
+      }
+
+      String? fallbackArtUrl;
+      if (_firstNonEmpty(episode.imageUrl, episode.thumbImageUrl) == null &&
+          episode.pguid != null &&
+          episode.pguid!.isNotEmpty) {
+        final podcast = await repository.findPodcastByGuid(episode.pguid!);
+        fallbackArtUrl = _firstNonEmpty(podcast?.imageUrl, podcast?.thumbImageUrl);
+      }
+      return _episodeToBrowseMediaItem(episode, fallbackArtUrl: fallbackArtUrl);
+    }
+
+    return null;
+  }
+
+  Future<void> playFromMediaId(String mediaId, [Map<String, dynamic>? extras]) async {
+    await _queueLoaded.future;
+    await _ensureColdEpisodeRestored();
+
+    if (mediaId.startsWith(episodeMediaIdPrefix)) {
+      final guid = mediaId.substring(episodeMediaIdPrefix.length);
+      if (guid.isEmpty) {
+        return;
+      }
+
+      if (_currentEpisode?.guid == guid) {
+        final processingState =
+            _initialised ? _audioHandler.playbackState.value.processingState : AudioProcessingState.idle;
+        final isLoadedInPlayer = processingState == AudioProcessingState.ready ||
+            processingState == AudioProcessingState.loading ||
+            processingState == AudioProcessingState.buffering;
+        if (isLoadedInPlayer) {
+          if (!_audioHandler.playbackState.value.playing) {
+            await _audioHandler.play();
+          }
+          return;
+        }
+        _cold = false;
+        await playEpisode(episode: _currentEpisode!, resume: true);
+        return;
+      }
+
+      final episode = _queue.firstWhereOrNull((e) => e.guid == guid) ?? await repository.findEpisodeByGuid(guid);
+      if (episode != null) {
+        await playEpisode(episode: episode, resume: true);
+      }
+      return;
+    }
+
+    if (mediaId.startsWith(podcastMediaIdPrefix)) {
+      final pguid = mediaId.substring(podcastMediaIdPrefix.length);
+      if (pguid.isEmpty) {
+        return;
+      }
+      final podcast = await repository.findPodcastByGuid(pguid);
+      if (podcast != null) {
+        final episode =
+            await repository.findNextUnplayedEpisode(podcast) ?? await repository.findLatestPlayableEpisode(podcast);
+        if (episode != null) {
+          await playEpisode(episode: episode, resume: true);
+        }
+      }
+    }
+  }
+
+  Future<void> skipToQueueItem(int index) async {
+    await _queueLoaded.future;
+    await _ensureColdEpisodeRestored();
+
+    final items = _browseQueueEpisodes();
+    if (index >= 0 && index < items.length) {
+      await playFromMediaId(episodeMediaId(items[index].guid));
+    }
+  }
+
+  Future<void> playFromIdle() async {
+    await _queueLoaded.future;
+    await _ensureColdEpisodeRestored();
+
+    if (_currentEpisode != null) {
+      _cold = false;
+      await playEpisode(episode: _currentEpisode!, resume: true);
+    } else if (_queue.isNotEmpty) {
+      await playEpisode(episode: _queue.first, resume: true);
+    }
+  }
+
+  Future<List<MediaItem>> searchBrowseMediaItems(
+    String query, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    await _queueLoaded.future;
+    await _ensureColdEpisodeRestored();
+
+    final normalized = query.trim().toLowerCase();
+    if (normalized.isEmpty) {
+      return _browseQueueEpisodes().take(maxSearchItems).map((e) => _episodeToBrowseMediaItem(e)).toList();
+    }
+
+    final results = <MediaItem>[];
+    final seenGuids = <String>{};
+
+    void addMatch(Episode episode, {String? fallbackArtUrl}) {
+      if (results.length >= maxSearchItems || episode.guid.isEmpty) {
+        return;
+      }
+      if (seenGuids.add(episode.guid)) {
+        results.add(_episodeToBrowseMediaItem(episode, fallbackArtUrl: fallbackArtUrl));
+      }
+    }
+
+    for (final episode in _browseQueueEpisodes()) {
+      final title = (episode.title ?? '').toLowerCase();
+      final podcast = (episode.podcast ?? '').toLowerCase();
+      if (title.contains(normalized) || podcast.contains(normalized)) {
+        addMatch(episode);
+      }
+    }
+
+    if (results.length >= maxSearchItems) {
+      return results;
+    }
+
+    final subs = await repository.subscriptions();
+    final podcastArtByGuid = <String, String?>{};
+    for (final podcast in subs) {
+      final pguid = podcast.guid;
+      if (pguid == null || pguid.isEmpty) {
+        continue;
+      }
+      final artUrl = _firstNonEmpty(podcast.imageUrl, podcast.thumbImageUrl);
+      podcastArtByGuid[pguid] = artUrl;
+
+      if (podcast.title.toLowerCase().contains(normalized)) {
+        var episodes = await repository.findEpisodesByPodcastGuid(
+          pguid,
+          filter: PodcastEpisodeFilter.notPlayed,
+          sort: podcast.sort,
+        );
+        if (episodes.isEmpty) {
+          episodes = await repository.findEpisodesByPodcastGuid(
+            pguid,
+            filter: PodcastEpisodeFilter.none,
+            sort: podcast.sort,
+          );
+        }
+        for (final episode in episodes) {
+          addMatch(episode, fallbackArtUrl: artUrl);
+          if (results.length >= maxSearchItems) {
+            return results;
+          }
+        }
+      }
+    }
+
+    final allEpisodes = await repository.findAllEpisodes();
+    final matchingUnplayed = <Episode>[];
+    final matchingPlayed = <Episode>[];
+    for (final episode in allEpisodes) {
+      if (seenGuids.contains(episode.guid)) {
+        continue;
+      }
+      final title = (episode.title ?? '').toLowerCase();
+      final podcast = (episode.podcast ?? '').toLowerCase();
+      if (title.contains(normalized) || podcast.contains(normalized)) {
+        if (episode.played) {
+          matchingPlayed.add(episode);
+        } else {
+          matchingUnplayed.add(episode);
+        }
+      }
+    }
+
+    for (final episode in matchingUnplayed) {
+      addMatch(episode, fallbackArtUrl: podcastArtByGuid[episode.pguid]);
+      if (results.length >= maxSearchItems) {
+        return results;
+      }
+    }
+    for (final episode in matchingPlayed) {
+      addMatch(episode, fallbackArtUrl: podcastArtByGuid[episode.pguid]);
+      if (results.length >= maxSearchItems) {
+        return results;
+      }
+    }
+
+    return results;
+  }
+
+  Future<void> playFromSearch(String query, [Map<String, dynamic>? extras]) async {
+    if (query.trim().isEmpty) {
+      await playFromIdle();
+      return;
+    }
+
+    final results = await searchBrowseMediaItems(query, extras);
+    if (results.isNotEmpty) {
+      await playFromMediaId(results.first.id);
     }
   }
 
@@ -730,13 +1284,17 @@ class DefaultAudioPlayerService extends AudioPlayerService {
   }
 
   MediaItem _episodeToMediaItem(Episode episode, String uri, {bool autoAdvance = false}) {
+    final artUrl = _firstNonEmpty(episode.imageUrl, episode.thumbImageUrl);
+
     return MediaItem(
-      id: uri,
+      id: episodeMediaId(episode.guid),
       title: episode.title ?? 'Unknown Title',
-      artist: episode.author ?? 'Unknown Title',
-      artUri: Uri.parse(episode.imageUrl!),
+      album: episode.podcast,
+      artist: episode.author ?? episode.podcast ?? 'Unknown Title',
+      artUri: _parseArtUri(artUrl),
       duration: Duration(seconds: episode.duration),
       extras: <String, dynamic>{
+        'uri': uri,
         'position': episode.position,
         'downloaded': episode.downloaded,
         'speed': _playbackSpeed,
@@ -840,7 +1398,9 @@ class DefaultAudioPlayerService extends AudioPlayerService {
 
       _queue = <Episode>[];
       _currentEpisode = null;
+      _cold = false;
       _playingState.add(AudioState.stopped);
+      await _clearPersistentState();
 
       _updateQueueState();
       _updateEpisodeState();
@@ -1001,7 +1561,10 @@ class DefaultAudioPlayerService extends AudioPlayerService {
       // The episode may have been updated elsewhere - re-fetch it.
       var currentPosition = _audioHandler.playbackState.value.position.inMilliseconds;
 
-      _currentEpisode = await repository.findEpisodeByGuid(_currentEpisode!.guid);
+      final stored = await repository.findEpisodeByGuid(_currentEpisode!.guid);
+      if (stored != null) {
+        _currentEpisode = stored;
+      }
 
       log.fine(
           '_saveCurrentEpisodePosition(): Current position is $currentPosition - stored position is ${_currentEpisode!.position} complete is $complete');
@@ -1150,6 +1713,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
 /// the underlying player.
 class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
   final log = Logger('DefaultAudioPlayerHandler');
+  final DefaultAudioPlayerService service;
   final Repository repository;
   final SettingsService settings;
   final PodcastService podcastService;
@@ -1179,10 +1743,12 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
   );
 
   _DefaultAudioPlayerHandler({
+    required this.service,
     required this.repository,
     required this.settings,
     required this.podcastService,
   }) {
+    queueTitle.add('Up Next');
     _initPlayer();
   }
 
@@ -1269,6 +1835,49 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
   }
 
   @override
+  Future<void> updateQueue(List<MediaItem> queue) async {
+    this.queue.add(queue);
+  }
+
+  @override
+  Future<List<MediaItem>> getChildren(
+    String parentMediaId, [
+    Map<String, dynamic>? options,
+  ]) =>
+      service.getBrowseChildren(parentMediaId, options);
+
+  @override
+  ValueStream<Map<String, dynamic>> subscribeToChildren(String parentMediaId) =>
+      service.subscribeToBrowseChildren(parentMediaId);
+
+  @override
+  Future<MediaItem?> getMediaItem(String mediaId) => service.getBrowseMediaItem(mediaId);
+
+  @override
+  Future<List<MediaItem>> search(
+    String query, [
+    Map<String, dynamic>? extras,
+  ]) =>
+      service.searchBrowseMediaItems(query, extras);
+
+  @override
+  Future<void> playFromMediaId(
+    String mediaId, [
+    Map<String, dynamic>? extras,
+  ]) =>
+      service.playFromMediaId(mediaId, extras);
+
+  @override
+  Future<void> playFromSearch(
+    String query, [
+    Map<String, dynamic>? extras,
+  ]) =>
+      service.playFromSearch(query, extras);
+
+  @override
+  Future<void> skipToQueueItem(int index) => service.skipToQueueItem(index);
+
+  @override
   Future<void> playMediaItem(MediaItem mediaItem) async {
     final autoAdvance = mediaItem.extras?['autoAdvance'] as bool? ?? false;
     if (!autoAdvance) {
@@ -1276,22 +1885,23 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
     }
     _currentItem = mediaItem;
 
-    var downloaded = mediaItem.extras!['downloaded'] as bool? ?? true;
-    var startPosition = mediaItem.extras!['position'] as int? ?? 0;
-    var playbackSpeed = mediaItem.extras!['speed'] as double? ?? 0.0;
+    final uri = mediaItem.extras?['uri'] as String? ?? mediaItem.id;
+    var downloaded = mediaItem.extras?['downloaded'] as bool? ?? false;
+    var startPosition = mediaItem.extras?['position'] as int? ?? 0;
+    var playbackSpeed = mediaItem.extras?['speed'] as double? ?? 1.0;
     var start = startPosition > 0 ? Duration(milliseconds: startPosition) : Duration.zero;
-    var boost = mediaItem.extras!['boost'] as bool? ?? true;
+    var boost = mediaItem.extras?['boost'] as bool? ?? true;
     // Commented out until just audio position bug is fixed
     // var trim = mediaItem.extras['trim'] as bool ?? true;
 
-    log.fine('loading new track ${mediaItem.id} - from position ${start.inSeconds} (${start.inMilliseconds})');
+    log.fine('loading new track ${mediaItem.id} ($uri) - from position ${start.inSeconds} (${start.inMilliseconds})');
 
     var source = downloaded
         ? AudioSource.uri(
-            Uri.parse("file://${mediaItem.id}"),
+            Uri.parse("file://$uri"),
             tag: mediaItem.id,
           )
-        : AudioSource.uri(Uri.parse(mediaItem.id), tag: mediaItem.id);
+        : AudioSource.uri(Uri.parse(uri), tag: mediaItem.id);
 
     try {
       await _audioSessionConfigured;
@@ -1320,6 +1930,7 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
           if (!_interruptionController.transientlyInterrupted) {
             _player.play();
           }
+          super.mediaItem.add(_currentItem);
         } catch (e) {
           log.fine('State error ${e.toString()}');
         }
@@ -1339,8 +1950,6 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
       await stop();
       log.fine(e);
     }
-
-    super.mediaItem.add(_currentItem);
   }
 
   @override
@@ -1348,6 +1957,12 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
     log.fine('play() triggered');
 
     _interruptionController.clearTransientInterruption();
+
+    if (_player.processingState == ProcessingState.idle) {
+      await service.playFromIdle();
+      return;
+    }
+
     await _audioSessionConfigured;
     await _player.play();
   }
@@ -1361,6 +1976,7 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
       _broadcastPlaybackState();
     }
     await _savePosition();
+    await service.persistPausedState();
   }
 
   @override
@@ -1501,23 +2117,27 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
       updatePosition: _player.position,
       bufferedPosition: _player.bufferedPosition,
       speed: _interruptionController.effectiveSpeed(_player.speed),
-      queueIndex: event.currentIndex,
+      queueIndex: (_currentItem != null && _player.processingState != ProcessingState.idle) ? 0 : null,
     );
   }
 
   Future<void> _savePosition() async {
-    if (_currentItem != null) {
+    final eid = _currentItem?.extras?['eid'] as String?;
+    if (_currentItem != null && eid != null) {
       // The episode may have been updated elsewhere - re-fetch it.
       var currentPosition = playbackState.value.position.inMilliseconds;
-      var storedEpisode = (await repository.findEpisodeByGuid(_currentItem!.extras!['eid'] as String))!;
+      var storedEpisode = await repository.findEpisodeByGuid(eid);
 
-      log.fine(
-          '_savePosition(): Current position is $currentPosition - stored position is ${storedEpisode.position} on episode ${storedEpisode.title}');
+      if (storedEpisode != null) {
+        log.fine(
+            '_savePosition(): Current position is $currentPosition - stored position is ${storedEpisode.position} on episode ${storedEpisode.title}');
 
-      if (currentPosition != storedEpisode.position) {
-        storedEpisode.position = currentPosition;
+        if (currentPosition != storedEpisode.position) {
+          storedEpisode.position = currentPosition;
 
-        await repository.saveEpisode(storedEpisode);
+          await repository.saveEpisode(storedEpisode);
+        }
+        service.syncSavedPosition(storedEpisode.guid, currentPosition);
       }
     } else {
       log.fine(' - Cannot save position as episode is null');

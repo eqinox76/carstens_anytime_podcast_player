@@ -190,9 +190,17 @@ class SembastRepository extends Repository {
 
   @override
   Future<Episode?> findEpisodeById(int? id) async {
+    if (id == null) {
+      return null;
+    }
+
     final finder = Finder(filter: Filter.byKey(id));
-    final RecordSnapshot<int, Map<String, Object?>> snapshot =
-        (await _episodeStore.findFirst(await _db, finder: finder))!;
+    final RecordSnapshot<int, Map<String, Object?>>? snapshot =
+        await _episodeStore.findFirst(await _db, finder: finder);
+
+    if (snapshot == null) {
+      return null;
+    }
 
     return await _loadEpisodeSnapshot(snapshot.key, snapshot.value);
   }
