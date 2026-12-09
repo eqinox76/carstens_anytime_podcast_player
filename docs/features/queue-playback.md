@@ -27,8 +27,9 @@ Toggling the sort direction in the queue view sorts the current queue in place, 
   2. Within each tier, sorted by subscription name (`Episode.podcast`, case-insensitive ascending).
   3. Within each subscription, **oldest first** (`publicationDate` ascending).
 
-### Manual Next Episode Skip (`nextEpisode` / `skipToNext`)
-- Triggered from the **Next Episode** button in `PlayerTransportControls` or from the Android notification / lock screen `Next Episode` (`MediaAction.skipToNext`) control.
+### Manual Next Episode Skip (`nextEpisode`)
+- Triggered from the **Next Episode** button in `PlayerTransportControls` or from the Android notification / lock screen `Next Episode` custom media action (`'nextEpisode'`).
+- `MediaAction.skipToNext` (`skipToNext()`) remains mapped to `fastForward()` so long-holding headphone controls continues to skip 30s.
 - When another episode is queued (`hasMoreEpisodes`), completes and removes the current episode (including download cleanup) and advances to the next queued episode via `_completeAndAdvance(stopIfEmpty: false)`.
 - When no other episode is queued, `nextEpisode()` is a no-op (and the transport button is disabled in the UI).
 

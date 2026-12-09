@@ -1870,10 +1870,10 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
     action: MediaAction.fastForward,
   );
 
-  static const MediaControl nextEpisodeControl = MediaControl(
+  static final MediaControl nextEpisodeControl = MediaControl.custom(
     androidIcon: 'drawable/ic_action_skip_next',
     label: 'Next Episode',
-    action: MediaAction.skipToNext,
+    name: 'nextEpisode',
   );
 
   _DefaultAudioPlayerHandler({
@@ -2149,7 +2149,7 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
   }
 
   @override
-  Future<void> skipToNext() => Platform.isIOS ? fastForward() : service.nextEpisode();
+  Future<void> skipToNext() => fastForward();
 
   @override
   Future<void> skipToPrevious() => rewind();
@@ -2183,6 +2183,8 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
       case 'boost':
         var t = extras!['value'] as bool?;
         return volumeBoost(t);
+      case 'nextEpisode':
+        return service.nextEpisode();
       case 'queueend':
         log.fine('Received custom action: queue end');
         _interruptionController.clearTransientInterruption();
@@ -2235,8 +2237,9 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
     log.fine('_transformEvent Sending state ${_player.processingState}');
 
     // To enable skip next and previous for headphones on iOS we need to
-    // add the skipToNext & skipToPrevious controls; on Android we include
-    // skipToNext for the next-episode notification and lock screen action.
+    // add the skipToNext & skipToPrevious controls; on Android we omit
+    // skipToNext from systemActions so headphone skip-next continues to
+    // fast-forward while the notification uses a custom nextEpisode action.
     final systemActions = Platform.isIOS
         ? const {
             MediaAction.seek,
@@ -2249,7 +2252,6 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
             MediaAction.seek,
             MediaAction.seekForward,
             MediaAction.seekBackward,
-            MediaAction.skipToNext,
           };
 
     final isPlaying = _interruptionController.effectivePlaying;
