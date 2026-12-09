@@ -33,6 +33,7 @@ class EpisodeTile extends StatelessWidget {
   final bool playing;
   final bool queued;
   final int? reorderIndex;
+  final String? imageUrl;
 
   const EpisodeTile({
     super.key,
@@ -40,6 +41,7 @@ class EpisodeTile extends StatelessWidget {
     this.playing = false,
     this.queued = false,
     this.reorderIndex,
+    this.imageUrl,
   });
 
   @override
@@ -51,11 +53,13 @@ class EpisodeTile extends StatelessWidget {
         return _CupertinoAccessibleEpisodeTile(
           episode: episode,
           queued: queued,
+          imageUrl: imageUrl,
         );
       } else {
         return _AndroidAccessibleEpisodeTile(
           episode: episode,
           queued: queued,
+          imageUrl: imageUrl,
         );
       }
     } else {
@@ -64,6 +68,7 @@ class EpisodeTile extends StatelessWidget {
         playing: playing,
         queued: queued,
         reorderIndex: reorderIndex,
+        imageUrl: imageUrl,
       );
     }
   }
@@ -81,6 +86,7 @@ class ExpandableEpisodeTile extends StatefulWidget {
   final bool playing;
   final bool queued;
   final int? reorderIndex;
+  final String? imageUrl;
 
   const ExpandableEpisodeTile({
     super.key,
@@ -88,6 +94,7 @@ class ExpandableEpisodeTile extends StatefulWidget {
     this.playing = false,
     this.queued = false,
     this.reorderIndex,
+    this.imageUrl,
   });
 
   @override
@@ -182,7 +189,7 @@ class _ExpandableEpisodeTileState extends State<ExpandableEpisodeTile> {
             Opacity(
               opacity: widget.episode.played ? 0.5 : 1.0,
               child: TileImage(
-                url: widget.episode.thumbImageUrl ?? widget.episode.imageUrl!,
+                url: widget.imageUrl ?? widget.episode.thumbImageUrl ?? widget.episode.imageUrl!,
                 size: 56.0,
                 highlight: widget.episode.highlight,
               ),
@@ -360,10 +367,12 @@ class _ExpandableEpisodeTileState extends State<ExpandableEpisodeTile> {
 class _CupertinoAccessibleEpisodeTile extends StatefulWidget {
   final Episode episode;
   final bool queued;
+  final String? imageUrl;
 
   const _CupertinoAccessibleEpisodeTile({
     required this.episode,
     this.queued = false,
+    this.imageUrl,
   });
 
   @override
@@ -412,7 +421,7 @@ class _CupertinoAccessibleEpisodeTileState extends State<_CupertinoAccessibleEpi
                     Opacity(
                       opacity: widget.episode.played ? 0.5 : 1.0,
                       child: TileImage(
-                        url: widget.episode.thumbImageUrl ?? widget.episode.imageUrl!,
+                        url: widget.imageUrl ?? widget.episode.thumbImageUrl ?? widget.episode.imageUrl!,
                         size: 56.0,
                         highlight: widget.episode.highlight,
                       ),
@@ -581,10 +590,12 @@ class _CupertinoAccessibleEpisodeTileState extends State<_CupertinoAccessibleEpi
 class _AndroidAccessibleEpisodeTile extends StatefulWidget {
   final Episode episode;
   final bool queued;
+  final String? imageUrl;
 
   const _AndroidAccessibleEpisodeTile({
     required this.episode,
     this.queued = false,
+    this.imageUrl,
   });
 
   @override
@@ -752,7 +763,7 @@ class _AndroidAccessibleEpisodeTileState extends State<_AndroidAccessibleEpisode
                   Opacity(
                     opacity: widget.episode.played ? 0.5 : 1.0,
                     child: TileImage(
-                      url: widget.episode.thumbImageUrl ?? widget.episode.imageUrl!,
+                      url: widget.imageUrl ?? widget.episode.thumbImageUrl ?? widget.episode.imageUrl!,
                       size: 56.0,
                       highlight: widget.episode.highlight,
                     ),

@@ -2,7 +2,11 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+import 'dart:async';
+
+import 'package:anytime/bloc/podcast/podcast_bloc.dart';
 import 'package:anytime/bloc/podcast/queue_bloc.dart';
+import 'package:anytime/entities/podcast.dart';
 import 'package:anytime/l10n/L.dart';
 import 'package:anytime/state/queue_event_state.dart';
 import 'package:anytime/ui/widgets/episode_tile.dart';
@@ -13,8 +17,46 @@ import 'package:provider/provider.dart';
 ///
 /// The user can see the current queue, re-arrange items in the queue,
 /// or remove individual items.
-class UpNextView extends StatelessWidget {
+class UpNextView extends StatefulWidget {
   const UpNextView({super.key});
+
+  @override
+  State<UpNextView> createState() => _UpNextViewState();
+}
+
+class _UpNextViewState extends State<UpNextView> {
+  Map<String, String> _subscriptionImages = const {};
+  StreamSubscription<List<Podcast>>? _subscriptionsSub;
+
+  @override
+  void initState() {
+    super.initState();
+    final podcastBloc = Provider.of<PodcastBloc>(context, listen: false);
+    podcastBloc.podcastService.subscriptions().then(_updateSubscriptionImages);
+    _subscriptionsSub = podcastBloc.subscriptions.listen(_updateSubscriptionImages);
+  }
+
+  @override
+  void dispose() {
+    _subscriptionsSub?.cancel();
+    super.dispose();
+  }
+
+  void _updateSubscriptionImages(List<Podcast> subscriptions) {
+    final images = <String, String>{};
+    for (final podcast in subscriptions) {
+      final guid = podcast.guid;
+      final imageUrl = podcast.imageUrl;
+      if (guid != null && guid.isNotEmpty && imageUrl != null && imageUrl.isNotEmpty) {
+        images[guid] = imageUrl;
+      }
+    }
+    if (mounted) {
+      setState(() {
+        _subscriptionImages = images;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -105,6 +147,7 @@ class UpNextView extends StatelessWidget {
                         itemBuilder: (BuildContext context, int index) {
                           final episode = snapshot.data!.queue[index];
                           final isPlaying = snapshot.data!.playing?.guid == episode.guid;
+                          final subscriptionImageUrl = episode.pguid != null ? _subscriptionImages[episode.pguid] : null;
 
                           return Dismissible(
                             key: ValueKey('disqueue${episode.guid}'),
@@ -118,6 +161,7 @@ class UpNextView extends StatelessWidget {
                               playing: isPlaying,
                               queued: true,
                               reorderIndex: index,
+                              imageUrl: subscriptionImageUrl,
                             ),
                           );
                         },
