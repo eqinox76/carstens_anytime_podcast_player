@@ -96,7 +96,7 @@ class PodcastBloc extends Bloc {
   final BehaviorSubject<Feed> _podcastFeed = BehaviorSubject<Feed>(sync: true);
 
   /// Listen to this subject's stream to obtain list of current subscriptions.
-  late PublishSubject<List<Podcast>> _subscriptions;
+  late BehaviorSubject<List<Podcast>> _subscriptions;
 
   /// Stream containing details of the current podcast.
   final BehaviorSubject<BlocState<Podcast>> _podcastStream = BehaviorSubject<BlocState<Podcast>>(sync: true);
@@ -145,8 +145,14 @@ class PodcastBloc extends Bloc {
   }
 
   void _init() {
-    /// When someone starts listening for subscriptions, load them.
-    _subscriptions = PublishSubject<List<Podcast>>(onListen: _loadSubscriptions);
+    /// When someone starts listening for subscriptions, load them if not yet loaded.
+    _subscriptions = BehaviorSubject<List<Podcast>>(
+      onListen: () {
+        if (!_subscriptions.hasValue) {
+          _loadSubscriptions();
+        }
+      },
+    );
 
     /// When we receive a load podcast request, send back a BlocState.
     _listenPodcastLoad();
@@ -215,9 +221,7 @@ class PodcastBloc extends Bloc {
     _podcastResumeEvent.debounceTime(const Duration(seconds: 10)).listen((_) {
       if (_awake) {
         podcastService.refreshFeeds(manual: false).then((_) {
-          podcastService.subscriptions().then((subscriptions) {
-            _subscriptions.add(subscriptions);
-          });
+          _loadSubscriptions();
         });
       } else {
         _log.fine('Moved to the background. Skipping update.');
@@ -226,15 +230,16 @@ class PodcastBloc extends Bloc {
 
     podcastService.libraryListener.listen((state) {
       if (state is LibraryUpdatedState) {
-        podcastService.subscriptions().then((subscriptions) {
-          _subscriptions.add(subscriptions);
-        });
+        _loadSubscriptions();
       }
     });
   }
 
-  void _loadSubscriptions() async {
-    _subscriptions.add(await podcastService.subscriptions());
+  Future<void> _loadSubscriptions() async {
+    final subscriptions = await podcastService.subscriptions();
+    if (!_subscriptions.isClosed) {
+      _subscriptions.add(subscriptions);
+    }
   }
 
   /// Sets up a listener to handle Podcast load requests. We first push a [BlocLoadingState] to
@@ -554,9 +559,7 @@ class PodcastBloc extends Bloc {
 
   void _refreshFeeds() {
     podcastService.refreshFeeds(manual: true).then((_) {
-      podcastService.subscriptions().then((subscriptions) {
-        _subscriptions.add(subscriptions);
-      });
+      _loadSubscriptions();
     });
   }
 
@@ -605,7 +608,7 @@ class PodcastBloc extends Bloc {
   Stream<List<Episode?>?> get episodes => _episodesStream;
 
   /// Obtain a list of podcast currently subscribed to.
-  Stream<List<Podcast>> get subscriptions => _subscriptions.stream;
+  ValueStream<List<Podcast>> get subscriptions => _subscriptions.stream;
 
   Stream<LibraryState> get libraryListener => podcastService.libraryListener;
 

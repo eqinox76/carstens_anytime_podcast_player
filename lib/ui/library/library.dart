@@ -36,6 +36,11 @@ class _LibraryState extends State<Library> {
     final settingsBloc = Provider.of<SettingsBloc>(context, listen: false);
     var currentOrder = settingsBloc.currentSettings.layoutOrder;
 
+    /// Refresh subscriptions when returning to the library so unplayed counts stay current.
+    if (podcastBloc.subscriptions.hasValue) {
+      podcastBloc.podcastEvent(PodcastEvent.reloadSubscriptions);
+    }
+
     /// Listen to library order change.
     _settingsSubscription = settingsBloc.settings.listen((event) {
       if (event.layoutOrder != currentOrder) {
@@ -58,6 +63,7 @@ class _LibraryState extends State<Library> {
 
     return StreamBuilder<List<Podcast>>(
         stream: podcastBloc.subscriptions,
+        initialData: podcastBloc.subscriptions.valueOrNull,
         builder: (context, snapshot) {
           if (snapshot.hasData) {
             if (snapshot.data!.isEmpty) {

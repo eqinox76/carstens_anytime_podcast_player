@@ -2,8 +2,6 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import 'dart:async';
-
 import 'package:anytime/bloc/podcast/podcast_bloc.dart';
 import 'package:anytime/bloc/podcast/queue_bloc.dart';
 import 'package:anytime/entities/podcast.dart';
@@ -17,50 +15,13 @@ import 'package:provider/provider.dart';
 ///
 /// The user can see the current queue, re-arrange items in the queue,
 /// or remove individual items.
-class UpNextView extends StatefulWidget {
+class UpNextView extends StatelessWidget {
   const UpNextView({super.key});
-
-  @override
-  State<UpNextView> createState() => _UpNextViewState();
-}
-
-class _UpNextViewState extends State<UpNextView> {
-  Map<String, String> _subscriptionImages = const {};
-  StreamSubscription<List<Podcast>>? _subscriptionsSub;
-
-  @override
-  void initState() {
-    super.initState();
-    final podcastBloc = Provider.of<PodcastBloc>(context, listen: false);
-    podcastBloc.podcastService.subscriptions().then(_updateSubscriptionImages);
-    _subscriptionsSub = podcastBloc.subscriptions.listen(_updateSubscriptionImages);
-  }
-
-  @override
-  void dispose() {
-    _subscriptionsSub?.cancel();
-    super.dispose();
-  }
-
-  void _updateSubscriptionImages(List<Podcast> subscriptions) {
-    final images = <String, String>{};
-    for (final podcast in subscriptions) {
-      final guid = podcast.guid;
-      final imageUrl = podcast.imageUrl;
-      if (guid != null && guid.isNotEmpty && imageUrl != null && imageUrl.isNotEmpty) {
-        images[guid] = imageUrl;
-      }
-    }
-    if (mounted) {
-      setState(() {
-        _subscriptionImages = images;
-      });
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
     final queueBloc = Provider.of<QueueBloc>(context, listen: false);
+    final podcastBloc = Provider.of<PodcastBloc>(context, listen: false);
 
     return StreamBuilder<QueueState>(
         initialData: QueueEmptyState(),
@@ -139,38 +100,53 @@ class _UpNextViewState extends State<UpNextView> {
                       ),
                     )
                   : Expanded(
-                      child: ReorderableListView.builder(
-                        buildDefaultDragHandles: false,
-                        shrinkWrap: true,
-                        padding: const EdgeInsets.all(8),
-                        itemCount: snapshot.hasData ? snapshot.data!.queue.length : 0,
-                        itemBuilder: (BuildContext context, int index) {
-                          final episode = snapshot.data!.queue[index];
-                          final isPlaying = snapshot.data!.playing?.guid == episode.guid;
-                          final subscriptionImageUrl = episode.pguid != null ? _subscriptionImages[episode.pguid] : null;
+                      child: StreamBuilder<List<Podcast>>(
+                        stream: podcastBloc.subscriptions,
+                        initialData: podcastBloc.subscriptions.valueOrNull,
+                        builder: (context, subsSnapshot) {
+                          final subscriptionImages = <String, String>{
+                            for (final podcast in subsSnapshot.data ?? const <Podcast>[])
+                              if (podcast.guid != null &&
+                                  podcast.guid!.isNotEmpty &&
+                                  podcast.imageUrl != null &&
+                                  podcast.imageUrl!.isNotEmpty)
+                                podcast.guid!: podcast.imageUrl!,
+                          };
 
-                          return Dismissible(
-                            key: ValueKey('disqueue${episode.guid}'),
-                            direction: DismissDirection.endToStart,
-                            onDismissed: (direction) {
-                              queueBloc.queueEvent(QueueRemoveEvent(episode: episode));
+                          return ReorderableListView.builder(
+                            buildDefaultDragHandles: false,
+                            shrinkWrap: true,
+                            padding: const EdgeInsets.all(8),
+                            itemCount: snapshot.hasData ? snapshot.data!.queue.length : 0,
+                            itemBuilder: (BuildContext context, int index) {
+                              final episode = snapshot.data!.queue[index];
+                              final isPlaying = snapshot.data!.playing?.guid == episode.guid;
+                              final subscriptionImageUrl = subscriptionImages[episode.pguid];
+
+                              return Dismissible(
+                                key: ValueKey('disqueue${episode.guid}'),
+                                direction: DismissDirection.endToStart,
+                                onDismissed: (direction) {
+                                  queueBloc.queueEvent(QueueRemoveEvent(episode: episode));
+                                },
+                                child: EpisodeTile(
+                                  key: ValueKey('tilequeue${episode.guid}'),
+                                  episode: episode,
+                                  playing: isPlaying,
+                                  queued: true,
+                                  reorderIndex: index,
+                                  imageUrl: subscriptionImageUrl,
+                                ),
+                              );
                             },
-                            child: EpisodeTile(
-                              key: ValueKey('tilequeue${episode.guid}'),
-                              episode: episode,
-                              playing: isPlaying,
-                              queued: true,
-                              reorderIndex: index,
-                              imageUrl: subscriptionImageUrl,
-                            ),
+                            onReorderItem: (int oldIndex, int newIndex) {
+                              queueBloc.queueEvent(QueueMoveEvent(
+                                episode: snapshot.data!.queue[oldIndex],
+                                oldIndex: oldIndex,
+                                newIndex: newIndex,
+                              ));
+                            },
                           );
-                        },
-                        onReorderItem: (int oldIndex, int newIndex) {
-                          queueBloc.queueEvent(QueueMoveEvent(
-                            episode: snapshot.data!.queue[oldIndex],
-                            oldIndex: oldIndex,
-                            newIndex: newIndex,
-                          ));
                         },
                       ),
                     ),
