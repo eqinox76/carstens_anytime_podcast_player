@@ -5,15 +5,16 @@
 import 'dart:async';
 
 import 'package:anytime/bloc/podcast/audio_bloc.dart';
+import 'package:anytime/bloc/podcast/queue_bloc.dart';
 import 'package:anytime/l10n/L.dart';
 import 'package:anytime/services/audio/audio_player_service.dart';
-import 'package:anytime/ui/widgets/sleep_selector.dart';
+import 'package:anytime/state/queue_event_state.dart';
 import 'package:anytime/ui/widgets/speed_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_spinkit/flutter_spinkit.dart';
 import 'package:provider/provider.dart';
 
-/// Builds a transport control bar for rewind, play and fast-forward.
+/// Builds a transport control bar for speed, rewind, play, fast-forward and next episode.
 /// See [NowPlaying].
 class PlayerTransportControls extends StatefulWidget {
   const PlayerTransportControls({
@@ -28,6 +29,7 @@ class _PlayerTransportControlsState extends State<PlayerTransportControls> {
   @override
   Widget build(BuildContext context) {
     final audioBloc = Provider.of<AudioBloc>(context, listen: false);
+    final queueBloc = Provider.of<QueueBloc>(context, listen: false);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16.0),
@@ -35,38 +37,58 @@ class _PlayerTransportControlsState extends State<PlayerTransportControls> {
           stream: audioBloc.playingState,
           initialData: AudioState.none,
           builder: (context, snapshot) {
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              mainAxisSize: MainAxisSize.max,
-              children: <Widget>[
-                const SleepSelectorWidget(),
-                IconButton(
-                  onPressed: () {
-                    return snapshot.data == AudioState.buffering ? null : _rewind(audioBloc);
-                  },
-                  padding: const EdgeInsets.all(0.0),
-                  icon: Icon(
-                    semanticLabel: L.of(context)!.rewind_button_label,
-                    Icons.replay_10,
-                    size: 48.0,
-                  ),
-                ),
-                AnimatedPlayButton(audioState: snapshot.data!),
-                IconButton(
-                  onPressed: () {
-                    return snapshot.data == AudioState.buffering ? null : _fastforward(audioBloc);
-                  },
-                  padding: const EdgeInsets.all(0.0),
-                  icon: Icon(
-                    semanticLabel: L.of(context)!.fast_forward_button_label,
-                    Icons.forward_30,
-                    size: 48.0,
-                  ),
-                ),
-                const SpeedSelectorWidget(),
-              ],
-            );
+            return StreamBuilder<QueueListState>(
+                stream: queueBloc.queue,
+                builder: (context, queueSnapshot) {
+                  final queueState = queueSnapshot.data;
+                  final playingGuid = queueState?.playing?.guid;
+                  final hasNextEpisode =
+                      queueState != null && queueState.queue.any((e) => e.guid != playingGuid);
+
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    mainAxisSize: MainAxisSize.max,
+                    children: <Widget>[
+                      const SpeedSelectorWidget(),
+                      IconButton(
+                        onPressed: () {
+                          return snapshot.data == AudioState.buffering ? null : _rewind(audioBloc);
+                        },
+                        padding: const EdgeInsets.all(0.0),
+                        icon: Icon(
+                          semanticLabel: L.of(context)!.rewind_button_label,
+                          Icons.replay_10,
+                          size: 48.0,
+                        ),
+                      ),
+                      AnimatedPlayButton(audioState: snapshot.data!),
+                      IconButton(
+                        onPressed: () {
+                          return snapshot.data == AudioState.buffering ? null : _fastforward(audioBloc);
+                        },
+                        padding: const EdgeInsets.all(0.0),
+                        icon: Icon(
+                          semanticLabel: L.of(context)!.fast_forward_button_label,
+                          Icons.forward_30,
+                          size: 48.0,
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: (snapshot.data == AudioState.buffering || !hasNextEpisode)
+                            ? null
+                            : () => _nextEpisode(audioBloc),
+                        padding: const EdgeInsets.all(0.0),
+                        tooltip: L.of(context)!.next_episode_button_label,
+                        icon: Icon(
+                          semanticLabel: L.of(context)!.next_episode_button_label,
+                          Icons.skip_next,
+                          size: 40.0,
+                        ),
+                      ),
+                    ],
+                  );
+                });
           }),
     );
   }
@@ -77,6 +99,10 @@ class _PlayerTransportControlsState extends State<PlayerTransportControls> {
 
   void _fastforward(AudioBloc audioBloc) {
     audioBloc.transitionState(TransitionState.fastforward);
+  }
+
+  void _nextEpisode(AudioBloc audioBloc) {
+    audioBloc.transitionState(TransitionState.nextEpisode);
   }
 }
 

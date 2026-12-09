@@ -210,6 +210,12 @@
     "type": "text",
     "placeholders": {}
   },
+  "next_episode_button_label": "Next episode",
+  "@next_episode_button_label": {
+    "description": "Next episode button tooltip",
+    "type": "text",
+    "placeholders": {}
+  },
   "about_label": "About",
   "@about_label": {
     "description": "About menu item",

@@ -70,6 +70,9 @@ abstract class AudioPlayerService {
   /// Fast forward the current episode by pre-set number of seconds.
   Future<void> fastForward();
 
+  /// Skip to the next episode in the queue, if one exists.
+  Future<void> nextEpisode();
+
   /// Seek to the specified position within the current episode.
   Future<void> seek({required int position});
 

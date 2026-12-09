@@ -67,6 +67,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
   var _queue = <Episode>[];
   var _queueSortOrder = QueueSortOrder.newestFirst;
   var _sleep = Sleep(type: SleepType.none);
+  var _advancingEpisode = false;
 
   /// The currently playing episode
   Episode? _currentEpisode;
@@ -368,6 +369,30 @@ class DefaultAudioPlayerService extends AudioPlayerService {
 
   @override
   Future<void> fastForward() => _audioHandler.fastForward();
+
+  @override
+  Future<void> nextEpisode() async {
+    if (!_initialised || _currentEpisode == null || _advancingEpisode) {
+      return;
+    }
+
+    final hasMoreEpisodes = _queue.any((e) => e.guid != _currentEpisode?.guid);
+    if (!hasMoreEpisodes) {
+      return;
+    }
+
+    _advancingEpisode = true;
+    try {
+      _stopPositionTicker();
+      if (_sleep.type == SleepType.episode) {
+        _stopSleepTicker();
+      }
+
+      await _completeAndAdvance(stopIfEmpty: false);
+    } finally {
+      _advancingEpisode = false;
+    }
+  }
 
   @override
   Future<void> seek({required int position}) async {
@@ -1437,7 +1462,6 @@ class DefaultAudioPlayerService extends AudioPlayerService {
 
   Future<void> _completed() async {
     final completedGuid = _currentEpisode?.guid;
-    final completedIndex = completedGuid == null ? -1 : _queue.indexWhere((e) => e.guid == completedGuid);
     final hasMoreEpisodes = _queue.any((e) => e.guid != completedGuid);
 
     /// If we have sleep at end of episode enabled and we have more items in the
@@ -1459,6 +1483,18 @@ class DefaultAudioPlayerService extends AudioPlayerService {
 
     if (_sleep.type == SleepType.episode) {
       _stopSleepTicker();
+    }
+
+    await _completeAndAdvance(stopIfEmpty: true);
+  }
+
+  Future<void> _completeAndAdvance({required bool stopIfEmpty}) async {
+    final completedGuid = _currentEpisode?.guid;
+    final completedIndex = completedGuid == null ? -1 : _queue.indexWhere((e) => e.guid == completedGuid);
+    final hasMoreEpisodes = _queue.any((e) => e.guid != completedGuid);
+
+    if (!stopIfEmpty && !hasMoreEpisodes) {
+      return;
     }
 
     await _saveCurrentEpisodePosition(complete: true);
@@ -1834,6 +1870,12 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
     action: MediaAction.fastForward,
   );
 
+  static const MediaControl nextEpisodeControl = MediaControl(
+    androidIcon: 'drawable/ic_action_skip_next',
+    label: 'Next Episode',
+    action: MediaAction.skipToNext,
+  );
+
   _DefaultAudioPlayerHandler({
     required this.service,
     required this.repository,
@@ -2107,7 +2149,7 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
   }
 
   @override
-  Future<void> skipToNext() => fastForward();
+  Future<void> skipToNext() => Platform.isIOS ? fastForward() : service.nextEpisode();
 
   @override
   Future<void> skipToPrevious() => rewind();
@@ -2192,10 +2234,9 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
   PlaybackState _transformEvent(PlaybackEvent event) {
     log.fine('_transformEvent Sending state ${_player.processingState}');
 
-    // To enable skip next and previous for headphones on iOS we need the
-    // add the skipToNext & skipToPrevious controls; however, on Android
-    // we don't need to specify them and doing so adds the next and previous
-    // buttons to the notification shade which we do not want.
+    // To enable skip next and previous for headphones on iOS we need to
+    // add the skipToNext & skipToPrevious controls; on Android we include
+    // skipToNext for the next-episode notification and lock screen action.
     final systemActions = Platform.isIOS
         ? const {
             MediaAction.seek,
@@ -2208,6 +2249,7 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
             MediaAction.seek,
             MediaAction.seekForward,
             MediaAction.seekBackward,
+            MediaAction.skipToNext,
           };
 
     final isPlaying = _interruptionController.effectivePlaying;
@@ -2217,9 +2259,10 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
         rewindControl,
         if (isPlaying) MediaControl.pause else MediaControl.play,
         fastforwardControl,
+        nextEpisodeControl,
       ],
       systemActions: systemActions,
-      androidCompactActionIndices: const [0, 1, 2],
+      androidCompactActionIndices: const [0, 1, 3],
       processingState: {
         ProcessingState.idle: isPlaying ? AudioProcessingState.ready : AudioProcessingState.idle,
         ProcessingState.loading: AudioProcessingState.loading,

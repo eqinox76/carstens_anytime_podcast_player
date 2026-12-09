@@ -129,6 +129,7 @@ class MessageLookup extends MessageLookupByLibrary {
     'fast_forward_button_label': MessageLookupByLibrary.simpleMessage('Fast-forward episode 30 seconds'),
     'feedback_menu_item_label': MessageLookupByLibrary.simpleMessage('Feedback'),
     'go_back_button_label': MessageLookupByLibrary.simpleMessage('Go Back'),
+    'next_episode_button_label': MessageLookupByLibrary.simpleMessage('Next episode'),
     'label_episode_actions': MessageLookupByLibrary.simpleMessage('Episode Actions'),
     'label_megabytes': MessageLookupByLibrary.simpleMessage('megabytes'),
     'label_megabytes_abbr': MessageLookupByLibrary.simpleMessage('mb'),

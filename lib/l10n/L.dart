@@ -387,6 +387,16 @@ class L {
         );
   }
 
+  String get next_episode_button_label {
+    return message('next_episode_button_label') ??
+        Intl.message(
+          'Next episode',
+          name: 'next_episode_button_label',
+          desc: 'Next episode button tooltip',
+          locale: localeName,
+        );
+  }
+
   String get about_label {
     return message('about_label') ??
         Intl.message(

@@ -27,8 +27,15 @@ Toggling the sort direction in the queue view sorts the current queue in place, 
   2. Within each tier, sorted by subscription name (`Episode.podcast`, case-insensitive ascending).
   3. Within each subscription, **oldest first** (`publicationDate` ascending).
 
+### Manual Next Episode Skip (`nextEpisode` / `skipToNext`)
+- Triggered from the **Next Episode** button in `PlayerTransportControls` or from the Android notification / lock screen `Next Episode` (`MediaAction.skipToNext`) control.
+- When another episode is queued (`hasMoreEpisodes`), completes and removes the current episode (including download cleanup) and advances to the next queued episode via `_completeAndAdvance(stopIfEmpty: false)`.
+- When no other episode is queued, `nextEpisode()` is a no-op (and the transport button is disabled in the UI).
+
 ## UI
 
+- **Detailed Player (`lib/ui/podcast/player_transport_controls.dart`):** Replaces the sleep timer button on the left with `SpeedSelectorWidget` and places the **Next Episode** (`Icons.skip_next`) button on the right (disabled when buffering or when no next episode is queued).
+- **Android Notification & Lock Screen (`lib/services/audio/default_audio_player_service.dart`):** Exposes `[rewind, play/pause, fastforward, nextEpisode]` in `PlaybackState.controls` with `androidCompactActionIndices: [0, 1, 3]` (showing rewind, play/pause, and next episode in compact/lock-screen view).
 - **Queue View (`lib/ui/podcast/up_next_view.dart`):** A compact toggle button (`Newest first` / `By podcast`) sits in the `Playing Next` header row (disabled when the queue is empty).
 - **Settings (`lib/ui/settings/settings.dart`):** The Continuous Play toggle is removed since playback always stops when the queue is empty.
 

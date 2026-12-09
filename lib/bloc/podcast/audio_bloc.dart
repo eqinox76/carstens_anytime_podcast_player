@@ -20,6 +20,7 @@ enum TransitionState {
   stop,
   fastforward,
   rewind,
+  nextEpisode,
 }
 
 enum LifecycleState {
@@ -115,6 +116,9 @@ class AudioBloc extends Bloc {
           break;
         case TransitionState.stop:
           await audioPlayerService.stop();
+          break;
+        case TransitionState.nextEpisode:
+          await audioPlayerService.nextEpisode();
           break;
       }
     });
