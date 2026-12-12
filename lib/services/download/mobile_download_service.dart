@@ -4,6 +4,8 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:math' as math;
 
 import 'package:anytime/core/utils.dart';
 import 'package:anytime/entities/chapter.dart';
@@ -159,36 +161,24 @@ class MobileDownloadService extends DownloadService {
             episode.queueAfterDownload = false;
           }
 
-          final filename = await resolvePath(episode);
+          if (!episode.hasChapters || episode.duration == 0) {
+            final filename = await resolvePath(episode);
 
-          try {
-            var mp3Info = MP3Processor.fromFile(File(filename));
+            try {
+              final metadata = await Isolate.run(() => _extractMp3Metadata(filename));
 
-            /// If we do not have PC2.0 chapters, maybe we have ID3 ones.
-            if (!episode.hasChapters) {
-              final tags = mp3Info.id3;
-
-              if (tags != null && tags.chapters.isNotEmpty) {
-                for (var chapter in tags.chapters) {
-                  var ms = chapter.startTime;
-                  var ss = ms / 1000;
-
-                  episode.chapters.add(Chapter(
-                    title: chapter.title ?? '',
-                    imageUrl: null,
-                    startTime: ss.toDouble(),
-                    endTime: 0.0,
-                  ));
-                }
+              /// If we do not have PC2.0 chapters, maybe we have ID3 ones.
+              if (!episode.hasChapters && metadata.chapters.isNotEmpty) {
+                episode.chapters.addAll(metadata.chapters);
               }
-            }
 
-            // If we do not have a duration for this file - let's calculate it
-            if (episode.duration == 0) {
-              episode.duration = mp3Info.duration.inSeconds;
+              // If we do not have a duration for this file - let's calculate it
+              if (episode.duration == 0 && metadata.durationSeconds > 0) {
+                episode.duration = metadata.durationSeconds;
+              }
+            } catch (e, s) {
+              log.warning('Error processing file $filename', e, s);
             }
-          } catch (e, s) {
-            log.warning('Error processing file $filename', e, s);
           }
         } else if (progress.status == DownloadState.failed || progress.status == DownloadState.cancelled) {
           episode.queueAfterDownload = false;
@@ -204,6 +194,48 @@ class MobileDownloadService extends DownloadService {
           }
         }
       }
+    }
+  }
+
+  static ({List<Chapter> chapters, int durationSeconds}) _extractMp3Metadata(String filename) {
+    final file = File(filename);
+    final fileLength = file.lengthSync();
+    if (fileLength < 10) {
+      return (chapters: const <Chapter>[], durationSeconds: 0);
+    }
+
+    final raf = file.openSync(mode: FileMode.read);
+    try {
+      final header = raf.readSync(10);
+      final id3Size = MP3Processor().isID3Tagged(header);
+      final readLength = math.min(fileLength, id3Size + 16384);
+      raf.setPositionSync(0);
+      final bytes = raf.readSync(readLength);
+
+      final mp3Info = MP3Processor.fromBytes(bytes);
+      final chapters = <Chapter>[];
+
+      final tags = mp3Info.id3;
+      if (tags != null && tags.chapters.isNotEmpty) {
+        for (var chapter in tags.chapters) {
+          chapters.add(Chapter(
+            title: chapter.title ?? '',
+            imageUrl: null,
+            startTime: chapter.startTime / 1000.0,
+            endTime: 0.0,
+          ));
+        }
+      }
+
+      var durationSeconds = 0;
+      if (mp3Info.bitrate > 0) {
+        final audioBytes = math.max(0, fileLength - id3Size);
+        durationSeconds = ((audioBytes * 8) / (mp3Info.bitrate * 1000)).floor();
+      }
+
+      return (chapters: chapters, durationSeconds: durationSeconds);
+    } finally {
+      raf.closeSync();
     }
   }
 }

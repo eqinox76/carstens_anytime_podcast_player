@@ -99,7 +99,7 @@ class _FakeRepository implements Repository {
   Future<List<Episode>> findDownloads() async => List<Episode>.from(downloads);
 
   @override
-  Future<Podcast?> findPodcastByGuid(String guid) async => podcastsByGuid[guid];
+  Future<Podcast?> findPodcastByGuid(String guid, {bool withEpisodes = true}) async => podcastsByGuid[guid];
 
   @override
   Future<Episode?> findEpisodeByGuid(String guid) async => episodesByGuid[guid];

@@ -14,9 +14,9 @@ abstract class Repository {
   Future<void> close();
 
   /// Podcasts
-  Future<Podcast?> findPodcastById(num id);
+  Future<Podcast?> findPodcastById(num id, {bool withEpisodes = true});
 
-  Future<Podcast?> findPodcastByGuid(String guid);
+  Future<Podcast?> findPodcastByGuid(String guid, {bool withEpisodes = true});
 
   Future<Podcast> savePodcast(Podcast podcast, {bool withEpisodes = true});
 

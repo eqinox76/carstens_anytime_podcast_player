@@ -79,12 +79,10 @@ class AnytimePodcastApp extends StatefulWidget {
   PodcastService? podcastService;
   SettingsBloc? settingsBloc;
   MobileSettingsService mobileSettingsService;
-  List<int> certificateAuthorityBytes;
 
   AnytimePodcastApp({
     super.key,
     required this.mobileSettingsService,
-    required this.certificateAuthorityBytes,
   }) : repository = SembastRepository() {
     podcastApi = MobilePodcastApi();
     notificationService = MobileNotificationService();
@@ -133,8 +131,6 @@ class AnytimePodcastApp extends StatefulWidget {
       podcastService: podcastService!,
       repository: repository,
     );
-
-    podcastApi.addClientAuthorityBytes(certificateAuthorityBytes);
   }
 
   @override
@@ -297,9 +293,10 @@ class _AnytimeHomePageState extends State<AnytimeHomePage> with WidgetsBindingOb
 
     WidgetsBinding.instance.addObserver(this);
 
-    /// TODO: These should auto register and trigger.
-    audioBloc.transitionLifecycleState(LifecycleState.resume);
-    podcastBloc.transitionLifecycleState(LifecycleState.resume);
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+      audioBloc.transitionLifecycleState(LifecycleState.resume);
+      podcastBloc.transitionLifecycleState(LifecycleState.resume);
+    }
 
     /// Handle deep links
     _setupLinkListener();

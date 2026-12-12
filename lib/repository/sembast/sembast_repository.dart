@@ -55,19 +55,30 @@ class SembastRepository extends Repository {
   Future<Podcast> savePodcast(Podcast podcast, {bool withEpisodes = true}) async {
     _log.fine('Saving podcast (${podcast.id ?? -1}) ${podcast.url}');
 
-    final finder = podcast.id == null
-        ? Finder(filter: Filter.equals('guid', podcast.guid))
-        : Finder(filter: Filter.byKey(podcast.id));
-    final RecordSnapshot<int, Map<String, Object?>>? snapshot =
-        await _podcastStore.findFirst(await _db, finder: finder);
-
+    final db = await _db;
     podcast.lastUpdated = DateTime.now();
 
-    if (snapshot == null) {
-      podcast.subscribedDate = DateTime.now();
-      podcast.id = await _podcastStore.add(await _db, podcast.toMap());
+    if (podcast.id != null) {
+      final record = _podcastStore.record(podcast.id!);
+      final snapshot = await record.getSnapshot(db);
+
+      if (snapshot == null) {
+        podcast.subscribedDate = DateTime.now();
+        podcast.id = await _podcastStore.add(db, podcast.toMap());
+      } else {
+        await record.update(db, podcast.toMap());
+      }
     } else {
-      await _podcastStore.update(await _db, podcast.toMap(), finder: finder);
+      final finder = Finder(filter: Filter.equals('guid', podcast.guid));
+      final snapshot = await _podcastStore.findFirst(db, finder: finder);
+
+      if (snapshot == null) {
+        podcast.subscribedDate = DateTime.now();
+        podcast.id = await _podcastStore.add(db, podcast.toMap());
+      } else {
+        podcast.id = snapshot.key;
+        await _podcastStore.record(snapshot.key).update(db, podcast.toMap());
+      }
     }
 
     if (withEpisodes) {
@@ -109,13 +120,11 @@ class SembastRepository extends Repository {
     final db = await _db;
 
     await db.transaction((txn) async {
-      final podcastFinder = Finder(filter: Filter.byKey(podcast.id));
       final episodeFinder = Finder(filter: Filter.equals('pguid', podcast.guid));
 
-      await _podcastStore.delete(
-        txn,
-        finder: podcastFinder,
-      );
+      if (podcast.id != null) {
+        await _podcastStore.record(podcast.id!).delete(txn);
+      }
 
       await _episodeStore.delete(
         txn,
@@ -125,21 +134,19 @@ class SembastRepository extends Repository {
   }
 
   @override
-  Future<Podcast?> findPodcastById(num id) async {
-    final finder = Finder(filter: Filter.byKey(id));
-
-    final RecordSnapshot<int, Map<String, Object?>>? snapshot =
-        await _podcastStore.findFirst(await _db, finder: finder);
+  Future<Podcast?> findPodcastById(num id, {bool withEpisodes = true}) async {
+    final snapshot = await _podcastStore.record(id.toInt()).getSnapshot(await _db);
 
     if (snapshot != null) {
       var p = Podcast.fromMap(snapshot.key, snapshot.value);
 
-      // Now attach all episodes for this podcast
-      p.episodes = await findEpisodesByPodcastGuid(
-        p.guid,
-        filter: p.filter,
-        sort: p.sort,
-      );
+      if (withEpisodes) {
+        p.episodes = await findEpisodesByPodcastGuid(
+          p.guid,
+          filter: p.filter,
+          sort: p.sort,
+        );
+      }
 
       return p;
     }
@@ -148,7 +155,7 @@ class SembastRepository extends Repository {
   }
 
   @override
-  Future<Podcast?> findPodcastByGuid(String guid) async {
+  Future<Podcast?> findPodcastByGuid(String guid, {bool withEpisodes = true}) async {
     final finder = Finder(filter: Filter.equals('guid', guid));
 
     final RecordSnapshot<int, Map<String, Object?>>? snapshot =
@@ -157,12 +164,13 @@ class SembastRepository extends Repository {
     if (snapshot != null) {
       var p = Podcast.fromMap(snapshot.key, snapshot.value);
 
-      // Now attach all episodes for this podcast
-      p.episodes = await findEpisodesByPodcastGuid(
-        p.guid,
-        filter: p.filter,
-        sort: p.sort,
-      );
+      if (withEpisodes) {
+        p.episodes = await findEpisodesByPodcastGuid(
+          p.guid,
+          filter: p.filter,
+          sort: p.sort,
+        );
+      }
 
       return p;
     }
@@ -194,9 +202,7 @@ class SembastRepository extends Repository {
       return null;
     }
 
-    final finder = Finder(filter: Filter.byKey(id));
-    final RecordSnapshot<int, Map<String, Object?>>? snapshot =
-        await _episodeStore.findFirst(await _db, finder: finder);
+    final snapshot = await _episodeStore.record(id).getSnapshot(await _db);
 
     if (snapshot == null) {
       return null;
@@ -349,15 +355,12 @@ class SembastRepository extends Repository {
 
   @override
   Future<void> deleteEpisode(Episode episode) async {
-    final finder = Finder(filter: Filter.byKey(episode.id));
+    if (episode.id == null) {
+      return;
+    }
 
-    final RecordSnapshot<int, Map<String, Object?>>? snapshot =
-        await _episodeStore.findFirst(await _db, finder: finder);
-
-    if (snapshot == null) {
-      // Oops!
-    } else {
-      await _episodeStore.delete(await _db, finder: finder);
+    final deleted = await _episodeStore.record(episode.id!).delete(await _db);
+    if (deleted != null) {
       _episodeSubject.add(EpisodeDeleteState(episode));
     }
   }
@@ -369,12 +372,12 @@ class SembastRepository extends Repository {
     if (episodes.isNotEmpty) {
       for (var chunk in episodes.chunk(100)) {
         await d.transaction((txn) async {
-          var futures = <Future<int>>[];
+          var futures = <Future<Object?>>[];
 
           for (var episode in chunk) {
-            final finder = Finder(filter: Filter.byKey(episode.id));
-
-            futures.add(_episodeStore.delete(txn, finder: finder));
+            if (episode.id != null) {
+              futures.add(_episodeStore.record(episode.id!).delete(txn));
+            }
           }
 
           if (futures.isNotEmpty) {
@@ -453,25 +456,17 @@ class SembastRepository extends Repository {
 
   @override
   Future<Transcript?> findTranscriptById(int? id) async {
-    final finder = Finder(filter: Filter.byKey(id));
-    final RecordSnapshot<int, Map<String, Object?>>? snapshot =
-        await _transcriptStore.findFirst(await _db, finder: finder);
+    if (id == null) {
+      return null;
+    }
+    final snapshot = await _transcriptStore.record(id).getSnapshot(await _db);
 
     return snapshot == null ? null : Transcript.fromMap(snapshot.key, snapshot.value);
   }
 
   @override
   Future<void> deleteTranscriptById(int id) async {
-    final finder = Finder(filter: Filter.byKey(id));
-
-    final RecordSnapshot<int, Map<String, Object?>>? snapshot =
-        await _transcriptStore.findFirst(await _db, finder: finder);
-
-    if (snapshot == null) {
-      // Oops!
-    } else {
-      await _transcriptStore.delete(await _db, finder: finder);
-    }
+    await _transcriptStore.record(id).delete(await _db);
   }
 
   @override
@@ -481,12 +476,10 @@ class SembastRepository extends Repository {
     if (id.isNotEmpty) {
       for (var chunk in id.chunk(100)) {
         await d.transaction((txn) async {
-          var futures = <Future<int>>[];
+          var futures = <Future<Object?>>[];
 
-          for (var id in chunk) {
-            final finder = Finder(filter: Filter.byKey(id));
-
-            futures.add(_transcriptStore.delete(txn, finder: finder));
+          for (var tid in chunk) {
+            futures.add(_transcriptStore.record(tid).delete(txn));
           }
 
           if (futures.isNotEmpty) {
@@ -499,17 +492,20 @@ class SembastRepository extends Repository {
 
   @override
   Future<Transcript> saveTranscript(Transcript transcript) async {
-    final finder = Finder(filter: Filter.byKey(transcript.id));
-
-    final RecordSnapshot<int, Map<String, Object?>>? snapshot =
-        await _transcriptStore.findFirst(await _db, finder: finder);
-
+    final db = await _db;
     transcript.lastUpdated = DateTime.now();
 
-    if (snapshot == null) {
-      transcript.id = await _transcriptStore.add(await _db, transcript.toMap());
+    if (transcript.id == null) {
+      transcript.id = await _transcriptStore.add(db, transcript.toMap());
     } else {
-      await _transcriptStore.update(await _db, transcript.toMap(), finder: finder);
+      final record = _transcriptStore.record(transcript.id!);
+      final snapshot = await record.getSnapshot(db);
+
+      if (snapshot == null) {
+        transcript.id = await _transcriptStore.add(db, transcript.toMap());
+      } else {
+        await record.update(db, transcript.toMap());
+      }
     }
 
     return transcript;
@@ -607,7 +603,7 @@ class SembastRepository extends Repository {
     if (episodes != null && episodes.isNotEmpty) {
       for (var chunk in episodes.chunk(100)) {
         await d.transaction((txn) async {
-          var futures = <Future<int>>[];
+          var futures = <Future<Object?>>[];
 
           for (var episode in chunk) {
             episode!.lastUpdated = dateStamp;
@@ -615,12 +611,16 @@ class SembastRepository extends Repository {
             if (episode.id == null) {
               futures.add(_episodeStore.add(txn, episode.toMap()).then((id) => episode.id = id));
             } else {
-              final finder = Finder(filter: Filter.byKey(episode.id));
+              final record = _episodeStore.record(episode.id!);
+              final snapshot = await record.getSnapshot(txn);
 
-              var existingEpisode = await findEpisodeById(episode.id);
-
-              if (existingEpisode == null || existingEpisode != episode) {
-                futures.add(_episodeStore.update(txn, episode.toMap(), finder: finder));
+              if (snapshot == null) {
+                futures.add(_episodeStore.add(txn, episode.toMap()).then((id) => episode.id = id));
+              } else {
+                final existingEpisode = Episode.fromMap(snapshot.key, snapshot.value);
+                if (existingEpisode != episode) {
+                  futures.add(record.update(txn, episode.toMap()));
+                }
               }
             }
           }
@@ -634,20 +634,23 @@ class SembastRepository extends Repository {
   }
 
   Future<Episode> _saveEpisode(Episode episode, bool updateIfSame) async {
-    final finder = Finder(filter: Filter.byKey(episode.id));
+    final db = await _db;
+    episode.lastUpdated = DateTime.now();
 
-    final RecordSnapshot<int, Map<String, Object?>>? snapshot =
-        await _episodeStore.findFirst(await _db, finder: finder);
-
-    if (snapshot == null) {
-      episode.lastUpdated = DateTime.now();
-      episode.id = await _episodeStore.add(await _db, episode.toMap());
+    if (episode.id == null) {
+      episode.id = await _episodeStore.add(db, episode.toMap());
     } else {
-      var e = Episode.fromMap(episode.id, snapshot.value);
-      episode.lastUpdated = DateTime.now();
+      final record = _episodeStore.record(episode.id!);
+      final snapshot = await record.getSnapshot(db);
 
-      if (updateIfSame || episode != e) {
-        await _episodeStore.update(await _db, episode.toMap(), finder: finder);
+      if (snapshot == null) {
+        episode.id = await _episodeStore.add(db, episode.toMap());
+      } else {
+        var e = Episode.fromMap(episode.id, snapshot.value);
+
+        if (updateIfSame || episode != e) {
+          await record.update(db, episode.toMap());
+        }
       }
     }
 

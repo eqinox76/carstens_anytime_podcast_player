@@ -32,7 +32,7 @@ For each subscribed podcast with `autoDownloadCount > 0`:
 - **No excess cleanup on count reduction:** This feature only tops up missing downloads up to `X`. It does not delete excess downloads if `X` is lowered (e.g., from `5` to `3`). Played episodes always have their downloaded files deleted automatically (see [unified-queue-downloads.md](unified-queue-downloads.md)).
 
 ### Scheduling & Constraints
-- **Combined with feed refresh:** Runs as part of the normal refresh flow (`MobilePodcastService.refreshFeeds`), both on the **hourly** background refresh (`BackgroundFetchConfig`, keeping the current `stopOnTerminate: true` and `enableHeadless: false` behavior) and on **manual** refresh.
+- **Combined with feed refresh:** Runs as part of the normal refresh flow (`MobilePodcastService.refreshFeeds`), both on the background refresh (`BackgroundFetchConfig` using `autoUpdateEpisodePeriod` clamped to `15–2880` minutes, stopped when disabled, and keeping `stopOnTerminate: true` and `enableHeadless: false`) and on **manual** refresh.
 - **Wi-Fi only:** Auto-download strictly requires an active Wi-Fi connection (`ConnectivityResult.wifi`). If *Background refresh on mobile data* is enabled, RSS feeds may still refresh over mobile data, but auto-download is skipped until on Wi-Fi.
 - **Battery & Battery Saver:**
   - Uses Android's standard `requiresBatteryNotLow: true` constraint on background fetch.

@@ -100,13 +100,13 @@ class MobileDownloaderManager implements DownloadManager {
       state = DownloadState.paused;
     }
 
-    /// If we are running, we want to limit notifications to 1 per second. Otherwise,
-    /// small downloads can cause a flood of events. Any other status we always want
-    /// to push through.
+    /// If we are running, we want to limit notifications to once every 3 seconds.
+    /// Otherwise, small downloads can cause a flood of Sembast writes. Any other
+    /// status we always want to push through.
     if (status != DownloadTaskStatus.running ||
         progress == 0 ||
         progress == 100 ||
-        updateTime > _lastUpdateTime + 1000) {
+        updateTime > _lastUpdateTime + 3000) {
       downloadController.add(DownloadProgress(id, progress, state));
       _lastUpdateTime = updateTime;
     }

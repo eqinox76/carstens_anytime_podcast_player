@@ -62,6 +62,12 @@ class MobilePodcastService extends PodcastService {
     settingsService.settingsListener.where((event) => event == 'search').listen((event) {
       _setupGenres(locale);
     });
+
+    settingsService.settingsListener
+        .where((event) => event == 'backgroundUpdate' || event == 'autoUpdateEpisodePeriod')
+        .listen((_) {
+      initBackgroundFetch();
+    });
   }
 
   /// We fetch the fixed list of Genre's for the search engine provider we are using. These
@@ -166,7 +172,7 @@ class MobilePodcastService extends PodcastService {
     } else if (podcast.id != null && podcast.etag.isEmpty) {
       _log.fine('We are checking the feed for an existing podcast.');
 
-      final storedPodcast = await repository.findPodcastById(podcast.id!);
+      final storedPodcast = await repository.findPodcastById(podcast.id!, withEpisodes: false);
       var headUrl = podcast.url;
 
       int tries = 2;
@@ -238,7 +244,7 @@ class MobilePodcastService extends PodcastService {
             /// The podcast has not been updated since we last checked, just return the stored copy.
             _log.fine('This podcast has not updated since we last checked.');
 
-            final storedPodcast = await repository.findPodcastById(podcast.id!);
+            final storedPodcast = await repository.findPodcastById(podcast.id!, withEpisodes: false);
 
             // Just update the last updated value.
             if (storedPodcast != null) {
@@ -305,7 +311,7 @@ class MobilePodcastService extends PodcastService {
     );
 
     /// We could be following this podcast already. Let's check.
-    var follow = await repository.findPodcastByGuid(sourceUrl);
+    var follow = await repository.findPodcastByGuid(sourceUrl, withEpisodes: false);
 
     if (follow != null) {
       // We are, so swap in the stored ID so we update the saved version later.
@@ -626,7 +632,7 @@ class MobilePodcastService extends PodcastService {
       if (settingsService.markDeletedEpisodesAsPlayed) {
         episode.played = true;
       } else if (episode.pguid != null) {
-        final podcast = await repository.findPodcastByGuid(episode.pguid!);
+        final podcast = await repository.findPodcastByGuid(episode.pguid!, withEpisodes: false);
         if (podcast != null && podcast.autoDownloadCount > 0) {
           episode.played = true;
         }
@@ -1017,36 +1023,37 @@ class MobilePodcastService extends PodcastService {
     return filteredEpisodes;
   }
 
-  // TODO: Set correct fetch internal - defined in settings.
   Future<void> initBackgroundFetch() async {
-    if (Platform.isIOS || Platform.isAndroid) {
-      _log.info('Setting up background fetch for $defaultTargetPlatform');
+    if (!settingsService.backgroundUpdate || settingsService.autoUpdateEpisodePeriod <= 0) {
+      await BackgroundFetch.stop();
+      _log.fine('Background library update disabled');
+      return;
+    }
 
-      // Configure BackgroundFetch.
-      int status = await BackgroundFetch.configure(
-          BackgroundFetchConfig(
-              minimumFetchInterval: kDebugMode ? 15 : 60,
-              stopOnTerminate: true,
-              enableHeadless: false,
-              requiresBatteryNotLow: true,
-              requiresCharging: false,
-              requiresStorageNotLow: false,
-              requiresDeviceIdle: false,
-              requiredNetworkType: NetworkType.ANY), (String taskId) async {
-        _log.fine("Background event received $taskId");
+    final interval = kDebugMode ? 15 : settingsService.autoUpdateEpisodePeriod.clamp(15, 2880);
+    _log.info('Setting up background fetch (interval: ${interval}m)');
 
-        refreshFeeds(background: true).then((_) {
-          BackgroundFetch.finish(taskId);
-        });
-      }, (String taskId) async {
-        _log.fine("Task timed out - taskId: $taskId");
+    final status = await BackgroundFetch.configure(
+        BackgroundFetchConfig(
+            minimumFetchInterval: interval,
+            stopOnTerminate: true,
+            enableHeadless: false,
+            requiresBatteryNotLow: true,
+            requiresCharging: false,
+            requiresStorageNotLow: false,
+            requiresDeviceIdle: false,
+            requiredNetworkType: NetworkType.ANY), (String taskId) async {
+      _log.fine("Background event received $taskId");
 
+      refreshFeeds(background: true).then((_) {
         BackgroundFetch.finish(taskId);
       });
-      _log.fine('Background library update configured: $status');
-    } else {
-      _log.fine('Skipping setup of background fetch as it is not supported on this platform');
-    }
+    }, (String taskId) async {
+      _log.fine("Task timed out - taskId: $taskId");
+
+      BackgroundFetch.finish(taskId);
+    });
+    _log.fine('Background library update configured: $status');
   }
 
   @override

@@ -3,10 +3,10 @@
 // found in the LICENSE file.
 
 import 'dart:async';
-import 'dart:io';
 
 import 'package:anytime/core/environment.dart';
 import 'package:anytime/core/utils.dart';
+import 'package:flutter/foundation.dart';
 import 'package:anytime/entities/chapter.dart';
 import 'package:anytime/entities/downloadable.dart';
 import 'package:anytime/entities/episode.dart';
@@ -68,6 +68,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
   var _queueSortOrder = QueueSortOrder.newestFirst;
   var _sleep = Sleep(type: SleepType.none);
   var _advancingEpisode = false;
+  var _uiResumed = false;
 
   /// The currently playing episode
   Episode? _currentEpisode;
@@ -326,7 +327,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
       if (_currentEpisode!.position == 0 &&
           _currentEpisode!.pguid != null &&
           _currentEpisode!.pguid!.isNotEmpty) {
-        final podcast = await repository.findPodcastByGuid(_currentEpisode!.pguid!);
+        final podcast = await repository.findPodcastByGuid(_currentEpisode!.pguid!, withEpisodes: false);
         if (podcast != null && podcast.skipBeginningSeconds > 0) {
           _currentEpisode!.position = podcast.skipBeginningSeconds * 1000;
         }
@@ -680,12 +681,15 @@ class DefaultAudioPlayerService extends AudioPlayerService {
 
   @override
   Future<void> suspend() async {
+    _uiResumed = false;
     _stopPositionTicker();
     await _persistState();
   }
 
   @override
   Future<Episode?> resume() async {
+    _uiResumed = true;
+
     /// If _episode is null, we must have stopped whilst still active or we were killed.
     if (_currentEpisode == null) {
       if (_initialised &&
@@ -716,7 +720,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
         } else {
           _playingState.add(AudioState.stopped);
         }
-      } else if (basicState == AudioProcessingState.ready) {
+      } else if (basicState == AudioProcessingState.ready && playbackState.playing) {
         _startPositionTicker();
       }
     }
@@ -1030,7 +1034,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
         return const <MediaItem>[];
       }
 
-      final podcast = await repository.findPodcastByGuid(pguid);
+      final podcast = await repository.findPodcastByGuid(pguid, withEpisodes: false);
       var episodes = await repository.findEpisodesByPodcastGuid(
         pguid,
         filter: PodcastEpisodeFilter.notPlayed,
@@ -1098,7 +1102,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
       if (pguid.isEmpty) {
         return null;
       }
-      final podcast = await repository.findPodcastByGuid(pguid);
+      final podcast = await repository.findPodcastByGuid(pguid, withEpisodes: false);
       if (podcast == null) {
         return null;
       }
@@ -1132,7 +1136,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
       if (_firstNonEmpty(episode.imageUrl, episode.thumbImageUrl) == null &&
           episode.pguid != null &&
           episode.pguid!.isNotEmpty) {
-        final podcast = await repository.findPodcastByGuid(episode.pguid!);
+        final podcast = await repository.findPodcastByGuid(episode.pguid!, withEpisodes: false);
         fallbackArtUrl = _firstNonEmpty(podcast?.imageUrl, podcast?.thumbImageUrl);
       }
       return _episodeToBrowseMediaItem(episode, fallbackArtUrl: fallbackArtUrl);
@@ -1180,7 +1184,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
       if (pguid.isEmpty) {
         return;
       }
-      final podcast = await repository.findPodcastByGuid(pguid);
+      final podcast = await repository.findPodcastByGuid(pguid, withEpisodes: false);
       if (podcast != null) {
         final episode =
             await repository.findNextUnplayedEpisode(podcast) ?? await repository.findLatestPlayableEpisode(podcast);
@@ -1712,6 +1716,10 @@ class DefaultAudioPlayerService extends AudioPlayerService {
   /// and then push that information out via the [_playPosition] stream
   /// to inform our listeners.
   void _startPositionTicker() async {
+    if (!_uiResumed) {
+      return;
+    }
+
     if (_positionSubscription == null) {
       _positionSubscription = _durationTicker.listen((_) async {
         await _onUpdatePosition();
@@ -1887,27 +1895,19 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
   }
 
   void _initPlayer() {
-    if (Platform.isAndroid) {
-      _androidLoudnessEnhancer = AndroidLoudnessEnhancer();
-      _androidLoudnessEnhancer.setEnabled(true);
-      _audioPipeline = AudioPipeline(androidAudioEffects: [_androidLoudnessEnhancer]);
-      _player = AudioPlayer(
-        audioPipeline: _audioPipeline,
-        userAgent: Environment.userAgent(),
-        handleInterruptions: false,
-      );
-    } else {
-      _player = AudioPlayer(
-          userAgent: Environment.userAgent(),
-          handleInterruptions: false,
-          useProxyForRequestHeaders: false,
-          audioLoadConfiguration: const AudioLoadConfiguration(
-            androidLoadControl: AndroidLoadControl(
-              backBufferDuration: Duration(seconds: 45),
-            ),
-            darwinLoadControl: DarwinLoadControl(),
-          ));
-    }
+    _androidLoudnessEnhancer = AndroidLoudnessEnhancer();
+    _audioPipeline = AudioPipeline(androidAudioEffects: [_androidLoudnessEnhancer]);
+    _player = AudioPlayer(
+      audioPipeline: _audioPipeline,
+      userAgent: Environment.userAgent(),
+      handleInterruptions: false,
+      useProxyForRequestHeaders: false,
+      audioLoadConfiguration: const AudioLoadConfiguration(
+        androidLoadControl: AndroidLoadControl(
+          backBufferDuration: Duration(seconds: 45),
+        ),
+      ),
+    );
 
     _interruptionController = AudioInterruptionController(
       isPlayerPlaying: () => _player.playing,
@@ -1930,13 +1930,16 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
     );
     _audioSessionConfigured = _configureAudioSession();
 
-    /// List to events from the player itself, transform the player event to an audio service one
-    /// and hand it off to the playback state stream to inform our client(s).
+    /// Listen to events from the player itself, transform the player event to an audio service one
+    /// and hand it off to the playback state stream only when meaningful state changes.
     _player.playbackEventStream.map((event) => _transformEvent(event)).listen((data) {
       if (playbackState.isClosed) {
         log.warning('WARN: Playback state is already closed.');
       } else {
-        playbackState.add(data);
+        final previous = playbackState.valueOrNull;
+        if (previous == null || _shouldBroadcastPlaybackState(previous, data)) {
+          playbackState.add(data);
+        }
       }
     }).onError((error) {
       log.fine('Playback error received');
@@ -1946,6 +1949,19 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
       _itemLoaded = false;
       _player.stop();
     });
+  }
+
+  bool _shouldBroadcastPlaybackState(PlaybackState previous, PlaybackState next) {
+    if (previous.processingState != next.processingState ||
+        previous.playing != next.playing ||
+        previous.speed != next.speed ||
+        previous.queueIndex != next.queueIndex ||
+        !listEquals(previous.controls, next.controls) ||
+        !setEquals(previous.systemActions, next.systemActions)) {
+      return true;
+    }
+
+    return (next.updatePosition - previous.position).abs() >= const Duration(milliseconds: 1500);
   }
 
   Future<void> _configureAudioSession() async {
@@ -2060,13 +2076,11 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
             await _player.setSpeed(playbackSpeed);
           }
 
-          if (Platform.isAndroid) {
-            if (_player.skipSilenceEnabled != _trimSilence) {
-              await _player.setSkipSilenceEnabled(_trimSilence);
-            }
-
-            volumeBoost(boost);
+          if (_player.skipSilenceEnabled != _trimSilence) {
+            await _player.setSkipSilenceEnabled(_trimSilence);
           }
+
+          await volumeBoost(boost);
 
           if (!_interruptionController.transientlyInterrupted) {
             _player.play();
@@ -2225,34 +2239,23 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
   }
 
   Future<void> volumeBoost(bool? boost) async {
-    /// For now, we know we only have one effect so we can cheat
-    var e = _audioPipeline!.androidAudioEffects[0];
+    final enabled = boost ?? false;
+    final e = _audioPipeline?.androidAudioEffects.firstOrNull;
 
     if (e is AndroidLoudnessEnhancer) {
-      e.setTargetGain(boost! ? audioGain : 0.0);
+      await e.setEnabled(enabled);
+      await e.setTargetGain(enabled ? audioGain : 0.0);
     }
   }
 
   PlaybackState _transformEvent(PlaybackEvent event) {
-    log.fine('_transformEvent Sending state ${_player.processingState}');
-
-    // To enable skip next and previous for headphones on iOS we need to
-    // add the skipToNext & skipToPrevious controls; on Android we omit
-    // skipToNext from systemActions so headphone skip-next continues to
-    // fast-forward while the notification uses a custom nextEpisode action.
-    final systemActions = Platform.isIOS
-        ? const {
-            MediaAction.seek,
-            MediaAction.seekForward,
-            MediaAction.seekBackward,
-            MediaAction.skipToNext,
-            MediaAction.skipToPrevious,
-          }
-        : const {
-            MediaAction.seek,
-            MediaAction.seekForward,
-            MediaAction.seekBackward,
-          };
+    // Omit skipToNext from Android systemActions so headphone skip-next
+    // continues to fast-forward while the notification uses a custom nextEpisode action.
+    const systemActions = {
+      MediaAction.seek,
+      MediaAction.seekForward,
+      MediaAction.seekBackward,
+    };
 
     final isPlaying = _interruptionController.effectivePlaying;
 

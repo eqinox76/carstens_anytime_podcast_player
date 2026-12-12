@@ -46,8 +46,4 @@ abstract class PodcastApi {
 
   /// Load episode transcript via SRT or JSON file.
   Future<pslib.Transcript> loadTranscript(TranscriptUrl transcriptUrl);
-
-  /// Allow adding of custom certificates. Required as default context
-  /// does not apply when running in separate Isolate.
-  void addClientAuthorityBytes(List<int> certificateAuthorityBytes);
 }

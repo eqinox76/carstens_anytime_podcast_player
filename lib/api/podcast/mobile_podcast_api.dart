@@ -2,7 +2,6 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import 'dart:io';
 import 'dart:isolate';
 
 import 'package:anytime/api/podcast/podcast_api.dart';
@@ -16,11 +15,6 @@ import 'package:podcast_search/podcast_search.dart' as podcast_search;
 /// A simple wrapper class that interacts with the iTunes/PodcastIndex search API
 /// via the podcast_search package.
 class MobilePodcastApi extends PodcastApi {
-  /// Set when using a custom certificate authority.
-  SecurityContext? _defaultSecurityContext;
-
-  /// Bytes containing a custom certificate authority.
-  List<int> _certificateAuthorityBytes = [];
 
   @override
   Future<podcast_search.SearchResult> search(
@@ -150,20 +144,6 @@ class MobilePodcastApi extends PodcastApi {
   }
 
   Future<podcast_search.Podcast> _loadFeed(String url, String etag) {
-    _setupSecurityContext();
-
     return podcast_search.Feed.loadFeed(url: url, etag: etag, userAgent: Environment.userAgent());
-  }
-
-  void _setupSecurityContext() {
-    if (_certificateAuthorityBytes.isNotEmpty && _defaultSecurityContext == null) {
-      SecurityContext.defaultContext.setTrustedCertificatesBytes(_certificateAuthorityBytes);
-      _defaultSecurityContext = SecurityContext.defaultContext;
-    }
-  }
-
-  @override
-  void addClientAuthorityBytes(List<int> certificateAuthorityBytes) {
-    _certificateAuthorityBytes = certificateAuthorityBytes;
   }
 }

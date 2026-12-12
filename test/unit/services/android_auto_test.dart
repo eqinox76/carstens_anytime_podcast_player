@@ -142,7 +142,7 @@ class _FakeRepository implements Repository {
   Future<Episode?> findEpisodeById(int? id) async => id == null ? null : episodesById[id];
 
   @override
-  Future<Podcast?> findPodcastByGuid(String guid) async => podcastsByGuid[guid];
+  Future<Podcast?> findPodcastByGuid(String guid, {bool withEpisodes = true}) async => podcastsByGuid[guid];
 
   @override
   Future<Episode?> findEpisodeByGuid(String guid) async => episodesByGuid[guid];
