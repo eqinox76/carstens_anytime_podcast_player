@@ -348,9 +348,14 @@ class DefaultAudioPlayerService extends AudioPlayerService {
 
         await _audioHandler.playMediaItem(_episodeToMediaItem(_currentEpisode!, uri, autoAdvance: autoAdvance));
 
-        _currentEpisode!.duration = _audioHandler.mediaItem.value?.duration?.inSeconds ?? 0;
+        final mediaItem = _audioHandler.mediaItem.value;
+        final mediaDuration = mediaItem?.duration?.inSeconds ?? 0;
+        if (mediaDuration > 0 && _mediaMatchesCurrent(mediaItem)) {
+          _currentEpisode!.duration = mediaDuration;
+        }
 
         await repository.saveEpisode(_currentEpisode!);
+        _onUpdatePosition();
       } catch (e) {
         log.fine('Error during playback');
         log.fine(e.toString());
@@ -397,8 +402,11 @@ class DefaultAudioPlayerService extends AudioPlayerService {
 
   @override
   Future<void> seek({required int position}) async {
-    var currentMediaItem = _audioHandler.mediaItem.value;
-    var duration = currentMediaItem?.duration ?? const Duration(seconds: 1);
+    if (!_initialised) {
+      return;
+    }
+
+    final duration = _resolveCurrentDuration();
     var p = Duration(seconds: position);
     var complete = p.inSeconds > 0 ? (duration.inSeconds / p.inSeconds) * 100 : 0;
 
@@ -417,6 +425,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
 
     await _audioHandler.seek(Duration(seconds: position));
 
+    _onUpdatePosition();
     _positionSubscription?.resume();
   }
 
@@ -707,7 +716,9 @@ class DefaultAudioPlayerService extends AudioPlayerService {
       } else {
         await _ensureColdEpisodeRestored();
       }
-    } else {
+    }
+
+    if (_currentEpisode != null && _initialised) {
       final playbackState = _audioHandler.playbackState.value;
       final basicState = playbackState.processingState;
 
@@ -720,8 +731,16 @@ class DefaultAudioPlayerService extends AudioPlayerService {
         } else {
           _playingState.add(AudioState.stopped);
         }
-      } else if (basicState == AudioProcessingState.ready && playbackState.playing) {
-        _startPositionTicker();
+      } else if (basicState == AudioProcessingState.ready) {
+        _onUpdatePosition();
+        if (playbackState.playing) {
+          _playingState.add(AudioState.playing);
+          _startPositionTicker();
+        } else {
+          _playingState.add(AudioState.pausing);
+        }
+      } else if (basicState == AudioProcessingState.buffering || basicState == AudioProcessingState.loading) {
+        _onUpdatePosition();
       }
     }
 
@@ -1563,7 +1582,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
 
         _updateEpisodeState();
 
-        await _onUpdatePosition();
+        _onUpdatePosition();
 
         log.fine('Loading chapters from ${loadingEpisode.chaptersUrl}');
 
@@ -1662,7 +1681,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
     /// Update the state of the current episode & transcript.
     _updateEpisodeState();
 
-    await _onUpdatePosition();
+    _onUpdatePosition();
   }
 
   void _broadcastEpisodePosition(Episode? e) {
@@ -1715,24 +1734,25 @@ class DefaultAudioPlayerService extends AudioPlayerService {
   /// we check the current position of the episode from the audio service
   /// and then push that information out via the [_playPosition] stream
   /// to inform our listeners.
-  void _startPositionTicker() async {
+  void _startPositionTicker() {
     if (!_uiResumed) {
       return;
     }
 
     if (_positionSubscription == null) {
-      _positionSubscription = _durationTicker.listen((_) async {
-        await _onUpdatePosition();
+      _positionSubscription = _durationTicker.listen((_) {
+        _onUpdatePosition();
       });
     } else if (_positionSubscription!.isPaused) {
       _positionSubscription!.resume();
     }
   }
 
-  void _stopPositionTicker() async {
-    if (_positionSubscription != null) {
-      await _positionSubscription!.cancel();
-      _positionSubscription = null;
+  void _stopPositionTicker() {
+    final subscription = _positionSubscription;
+    _positionSubscription = null;
+    if (subscription != null) {
+      unawaited(subscription.cancel());
     }
   }
 
@@ -1762,14 +1782,40 @@ class DefaultAudioPlayerService extends AudioPlayerService {
     }
   }
 
-  Future<void> _onUpdatePosition() async {
-    var playbackState = _audioHandler.playbackState.value;
+  bool _mediaMatchesCurrent(MediaItem? currentMediaItem) {
+    final mediaEid = currentMediaItem?.extras?['eid'] as String?;
+    return _currentEpisode == null || mediaEid == null || mediaEid == _currentEpisode!.guid;
+  }
 
-    var currentMediaItem = _audioHandler.mediaItem.value;
-    var duration = currentMediaItem?.duration ?? const Duration(seconds: 1);
-    var position = playbackState.position;
-    var complete = position.inSeconds > 0 ? (duration.inSeconds / position.inSeconds) * 100 : 0;
-    var buffering = playbackState.processingState == AudioProcessingState.buffering;
+  Duration _resolveCurrentDuration([MediaItem? mediaItem]) {
+    final currentMediaItem = mediaItem ?? _audioHandler.mediaItem.value;
+
+    if (_mediaMatchesCurrent(currentMediaItem) &&
+        currentMediaItem?.duration != null &&
+        currentMediaItem!.duration! > Duration.zero) {
+      return currentMediaItem.duration!;
+    }
+    if (_currentEpisode != null && _currentEpisode!.duration > 0) {
+      return Duration(seconds: _currentEpisode!.duration);
+    }
+    return const Duration(seconds: 1);
+  }
+
+  void _onUpdatePosition() {
+    if (!_initialised) {
+      return;
+    }
+
+    final playbackState = _audioHandler.playbackState.value;
+    final currentMediaItem = _audioHandler.mediaItem.value;
+    final mediaMatches = _mediaMatchesCurrent(currentMediaItem);
+
+    final duration = _resolveCurrentDuration(currentMediaItem);
+    final position = mediaMatches
+        ? playbackState.position
+        : Duration(milliseconds: _currentEpisode!.position);
+    final complete = position.inSeconds > 0 ? (duration.inSeconds / position.inSeconds) * 100 : 0;
+    final buffering = playbackState.processingState == AudioProcessingState.buffering;
 
     _updateChapter(position.inSeconds, duration.inSeconds);
 
@@ -1937,7 +1983,7 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
         log.warning('WARN: Playback state is already closed.');
       } else {
         final previous = playbackState.valueOrNull;
-        if (previous == null || _shouldBroadcastPlaybackState(previous, data)) {
+        if (previous == null || shouldBroadcastPlaybackState(previous, data)) {
           playbackState.add(data);
         }
       }
@@ -1949,19 +1995,6 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
       _itemLoaded = false;
       _player.stop();
     });
-  }
-
-  bool _shouldBroadcastPlaybackState(PlaybackState previous, PlaybackState next) {
-    if (previous.processingState != next.processingState ||
-        previous.playing != next.playing ||
-        previous.speed != next.speed ||
-        previous.queueIndex != next.queueIndex ||
-        !listEquals(previous.controls, next.controls) ||
-        !setEquals(previous.systemActions, next.systemActions)) {
-      return true;
-    }
-
-    return (next.updatePosition - previous.position).abs() >= const Duration(milliseconds: 1500);
   }
 
   Future<void> _configureAudioSession() async {
@@ -2071,6 +2104,9 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
       }
 
       if (_player.processingState != ProcessingState.idle) {
+        _itemLoaded = true;
+        super.mediaItem.add(_currentItem);
+
         try {
           if (_player.speed != playbackSpeed) {
             await _player.setSpeed(playbackSpeed);
@@ -2079,16 +2115,18 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
           if (_player.skipSilenceEnabled != _trimSilence) {
             await _player.setSkipSilenceEnabled(_trimSilence);
           }
+        } catch (e, s) {
+          log.warning('Failed to apply playback parameters', e, s);
+        }
 
-          await volumeBoost(boost);
+        await volumeBoost(boost);
 
-          if (!_interruptionController.transientlyInterrupted) {
-            _player.play();
-          }
-          _itemLoaded = true;
-          super.mediaItem.add(_currentItem);
-        } catch (e) {
-          log.fine('State error ${e.toString()}');
+        if (!_interruptionController.transientlyInterrupted) {
+          unawaited(
+            _player.play().catchError((Object e, StackTrace s) {
+              log.warning('Failed to start playback', e, s);
+            }),
+          );
         }
       }
     } on PlayerException catch (e) {
@@ -2170,7 +2208,8 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> seek(Duration position) async {
-    return _player.seek(position);
+    await _player.seek(position);
+    _broadcastPlaybackState();
   }
 
   @override
@@ -2243,8 +2282,25 @@ class _DefaultAudioPlayerHandler extends BaseAudioHandler with SeekHandler {
     final e = _audioPipeline?.androidAudioEffects.firstOrNull;
 
     if (e is AndroidLoudnessEnhancer) {
-      await e.setEnabled(enabled);
-      await e.setTargetGain(enabled ? audioGain : 0.0);
+      try {
+        if (enabled) {
+          if (e.targetGain != audioGain) {
+            await e.setTargetGain(audioGain);
+          }
+          if (!e.enabled) {
+            await e.setEnabled(true);
+          }
+        } else {
+          if (e.enabled) {
+            await e.setEnabled(false);
+          }
+          if (e.targetGain != 0.0) {
+            await e.setTargetGain(0.0);
+          }
+        }
+      } catch (err, st) {
+        log.warning('Failed to update volume boost ($enabled)', err, st);
+      }
     }
   }
 
@@ -2416,4 +2472,22 @@ class AudioInterruptionController {
     _transientlyInterrupted = false;
     return wasInterrupted;
   }
+}
+
+@visibleForTesting
+bool shouldBroadcastPlaybackState(PlaybackState previous, PlaybackState next) {
+  if (previous.processingState != next.processingState ||
+      previous.playing != next.playing ||
+      previous.speed != next.speed ||
+      previous.queueIndex != next.queueIndex ||
+      !listEquals(previous.controls, next.controls) ||
+      !setEquals(previous.systemActions, next.systemActions)) {
+    return true;
+  }
+
+  if (!next.playing && next.updatePosition != previous.updatePosition) {
+    return true;
+  }
+
+  return (next.updatePosition - previous.position).abs() >= const Duration(milliseconds: 1500);
 }
