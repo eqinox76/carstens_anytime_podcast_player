@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:anytime/core/environment.dart';
 import 'package:anytime/core/utils.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:anytime/entities/chapter.dart';
 import 'package:anytime/entities/downloadable.dart';
 import 'package:anytime/entities/episode.dart';
@@ -30,6 +31,20 @@ import 'package:just_audio/just_audio.dart';
 import 'package:logging/logging.dart';
 import 'package:mp3_info/mp3_info.dart';
 import 'package:rxdart/rxdart.dart';
+
+const MethodChannel _audioServiceGuardChannel = MethodChannel(
+  'uk.me.amugofjava.anytime_podcast_player/audio_service_guard',
+);
+
+Future<bool> _defaultEnsureAndroidAudioServiceListener() async {
+  try {
+    return await _audioServiceGuardChannel.invokeMethod<bool>('ensureListenerAttached') ?? false;
+  } on MissingPluginException {
+    return false;
+  } on PlatformException {
+    return false;
+  }
+}
 
 /// This is the default implementation of [AudioPlayerService].
 ///
@@ -69,6 +84,8 @@ class DefaultAudioPlayerService extends AudioPlayerService {
   var _sleep = Sleep(type: SleepType.none);
   var _advancingEpisode = false;
   var _uiResumed = false;
+  Future<bool> Function()? _ensureAudioServiceListenerCallback;
+  StreamSubscription<Object>? _audioServiceAsyncErrorSubscription;
 
   /// The currently playing episode
   Episode? _currentEpisode;
@@ -126,16 +143,24 @@ class DefaultAudioPlayerService extends AudioPlayerService {
     required this.podcastService,
     this.downloadService,
     AudioHandler? audioHandler,
+    Future<bool> Function()? ensureAudioServiceListener,
+    Stream<Object>? audioServiceAsyncErrors,
   }) {
     _listenRepositoryEpisodeEvents();
 
     if (audioHandler != null) {
       _audioHandler = audioHandler;
       _initialised = true;
+      _ensureAudioServiceListenerCallback = ensureAudioServiceListener;
+      if (audioServiceAsyncErrors != null) {
+        _listenAudioServiceAsyncErrors(audioServiceAsyncErrors);
+      }
       _handleAudioServiceTransitions();
       _loadQueue();
       return;
     }
+
+    _ensureAudioServiceListenerCallback = ensureAudioServiceListener ?? _defaultEnsureAndroidAudioServiceListener;
 
     AudioService.init(
       builder: () => _DefaultAudioPlayerHandler(
@@ -162,6 +187,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
     ).then((value) {
       _audioHandler = value;
       _initialised = true;
+      _listenAudioServiceAsyncErrors(audioServiceAsyncErrors ?? AudioService.asyncError);
       _handleAudioServiceTransitions();
       _loadQueue();
     }).catchError((Object e, StackTrace s) {
@@ -170,6 +196,80 @@ class DefaultAudioPlayerService extends AudioPlayerService {
         _queueLoaded.complete();
       }
     });
+  }
+
+  void _listenAudioServiceAsyncErrors(Stream<Object> errors) {
+    _audioServiceAsyncErrorSubscription?.cancel();
+    _audioServiceAsyncErrorSubscription = errors.listen((error) {
+      log.warning('AudioService async error: $error');
+      unawaited(_ensureAudioServiceListener());
+    });
+  }
+
+  Future<bool> _ensureAudioServiceListener({
+    bool resyncMediaItem = true,
+    bool resyncPlaybackState = true,
+  }) async {
+    final callback = _ensureAudioServiceListenerCallback;
+    if (callback == null) {
+      return false;
+    }
+
+    var reattached = false;
+    try {
+      reattached = await callback();
+    } catch (e, s) {
+      log.warning('Failed to verify Android AudioService listener state', e, s);
+      return false;
+    }
+
+    if (reattached) {
+      log.warning('Reattached detached Android AudioService listener');
+      _resyncAudioServiceState(
+        resyncMediaItem: resyncMediaItem,
+        resyncPlaybackState: resyncPlaybackState,
+      );
+    }
+
+    return reattached;
+  }
+
+  void _resyncAudioServiceState({
+    required bool resyncMediaItem,
+    required bool resyncPlaybackState,
+  }) {
+    if (!_initialised) {
+      return;
+    }
+
+    final handler = _audioHandler;
+    if (handler is! BaseAudioHandler) {
+      return;
+    }
+
+    final currentState = handler.playbackState.valueOrNull;
+    final processingState = currentState?.processingState;
+    final isActiveState = processingState == AudioProcessingState.ready ||
+        processingState == AudioProcessingState.buffering ||
+        processingState == AudioProcessingState.loading;
+    if (!isActiveState) {
+      return;
+    }
+
+    if (resyncMediaItem) {
+      final currentItem = handler.mediaItem.valueOrNull;
+      if (currentItem != null && !handler.mediaItem.isClosed) {
+        handler.mediaItem.add(currentItem);
+      }
+    }
+
+    if (resyncPlaybackState && !handler.playbackState.isClosed) {
+      if (handler is _DefaultAudioPlayerHandler) {
+        handler._broadcastPlaybackState();
+      } else if (currentState != null) {
+        handler.playbackState.add(currentState);
+      }
+    }
   }
 
   void _listenRepositoryEpisodeEvents() {
@@ -228,10 +328,13 @@ class DefaultAudioPlayerService extends AudioPlayerService {
   }
 
   @override
-  Future<void> pause() async => _audioHandler.pause();
+  Future<void> pause() async {
+    await _ensureAudioServiceListener(resyncPlaybackState: false);
+    await _audioHandler.pause();
+  }
 
   @override
-  Future<void> play() {
+  Future<void> play() async {
     if (_cold && _currentEpisode != null) {
       _cold = false;
 
@@ -241,6 +344,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
     } else {
       log.fine('Resuming play ${_currentEpisode?.title}');
 
+      await _ensureAudioServiceListener(resyncPlaybackState: false);
       return _audioHandler.play();
     }
   }
@@ -346,6 +450,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
         // Load ancillary items
         _loadEpisodeAncillaryItems();
 
+        await _ensureAudioServiceListener(resyncMediaItem: false, resyncPlaybackState: false);
         await _audioHandler.playMediaItem(_episodeToMediaItem(_currentEpisode!, uri, autoAdvance: autoAdvance));
 
         final mediaItem = _audioHandler.mediaItem.value;
@@ -654,6 +759,7 @@ class DefaultAudioPlayerService extends AudioPlayerService {
     await _clearPersistentState();
     _updateQueueState();
     _updateEpisodeState();
+    await _ensureAudioServiceListener(resyncMediaItem: false, resyncPlaybackState: false);
     await _audioHandler.stop();
   }
 
@@ -698,6 +804,8 @@ class DefaultAudioPlayerService extends AudioPlayerService {
   @override
   Future<Episode?> resume() async {
     _uiResumed = true;
+
+    await _ensureAudioServiceListener();
 
     /// If _episode is null, we must have stopped whilst still active or we were killed.
     if (_currentEpisode == null) {

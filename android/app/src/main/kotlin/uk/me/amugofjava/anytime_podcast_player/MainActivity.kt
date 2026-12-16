@@ -3,13 +3,32 @@ package uk.me.amugofjava.anytime_podcast_player
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.os.PowerManager
+import android.util.Log
+import com.ryanheise.audioservice.AudioService
 import com.ryanheise.audioservice.AudioServiceActivity
+import com.ryanheise.audioservice.AudioServicePlugin
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : AudioServiceActivity() {
+    override fun onResume() {
+        super.onResume()
+        ensureAudioServiceListenerAttached(fromActivityResume = true)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            AUDIO_SERVICE_GUARD_CHANNEL
+        ).setMethodCallHandler { call, result ->
+            if (call.method == "ensureListenerAttached") {
+                result.success(ensureAudioServiceListenerAttached(fromActivityResume = false))
+            } else {
+                result.notImplemented()
+            }
+        }
+
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "uk.me.amugofjava.anytime_podcast_player/power"
@@ -135,6 +154,46 @@ class MainActivity : AudioServiceActivity() {
                 }
             }
             false
+        }
+    }
+
+    companion object {
+        private const val TAG = "MainActivity"
+        private const val AUDIO_SERVICE_GUARD_CHANNEL =
+            "uk.me.amugofjava.anytime_podcast_player/audio_service_guard"
+        private var pendingListenerResync = false
+
+        private fun ensureAudioServiceListenerAttached(fromActivityResume: Boolean): Boolean {
+            return try {
+                val listenerField = AudioService::class.java.getDeclaredField("listener")
+                listenerField.isAccessible = true
+                val listenerWasNull = listenerField.get(null) == null
+                if (listenerWasNull) {
+                    val handlerField = AudioServicePlugin::class.java.getDeclaredField("audioHandlerInterface")
+                    handlerField.isAccessible = true
+                    val handler = handlerField.get(null) as? AudioService.ServiceListener ?: return false
+
+                    AudioService.init(handler)
+                    Log.w(TAG, "Reattached detached AudioService listener (audio_service#1176)")
+                    pendingListenerResync = true
+                }
+
+                if (fromActivityResume || (!listenerWasNull && !pendingListenerResync)) {
+                    return false
+                }
+
+                val instanceField = AudioService::class.java.getDeclaredField("instance")
+                instanceField.isAccessible = true
+                if (instanceField.get(null) == null) {
+                    return false
+                }
+
+                pendingListenerResync = false
+                true
+            } catch (t: Throwable) {
+                Log.w(TAG, "Unable to verify AudioService listener state", t)
+                false
+            }
         }
     }
 }
