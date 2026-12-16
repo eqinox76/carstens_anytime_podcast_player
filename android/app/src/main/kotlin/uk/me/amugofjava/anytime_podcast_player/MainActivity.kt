@@ -4,9 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.os.PowerManager
 import android.util.Log
-import com.ryanheise.audioservice.AudioService
 import com.ryanheise.audioservice.AudioServiceActivity
-import com.ryanheise.audioservice.AudioServicePlugin
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
@@ -161,19 +159,30 @@ class MainActivity : AudioServiceActivity() {
         private const val TAG = "MainActivity"
         private const val AUDIO_SERVICE_GUARD_CHANNEL =
             "uk.me.amugofjava.anytime_podcast_player/audio_service_guard"
+        private const val AUDIO_SERVICE_CLASS = "com.ryanheise.audioservice.AudioService"
+        private const val SERVICE_LISTENER_CLASS = "com.ryanheise.audioservice.AudioService\$ServiceListener"
+        private const val AUDIO_SERVICE_PLUGIN_CLASS = "com.ryanheise.audioservice.AudioServicePlugin"
         private var pendingListenerResync = false
 
         private fun ensureAudioServiceListenerAttached(fromActivityResume: Boolean): Boolean {
             return try {
-                val listenerField = AudioService::class.java.getDeclaredField("listener")
+                val audioServiceClass = Class.forName(AUDIO_SERVICE_CLASS)
+                val listenerField = audioServiceClass.getDeclaredField("listener")
                 listenerField.isAccessible = true
                 val listenerWasNull = listenerField.get(null) == null
                 if (listenerWasNull) {
-                    val handlerField = AudioServicePlugin::class.java.getDeclaredField("audioHandlerInterface")
+                    val pluginClass = Class.forName(AUDIO_SERVICE_PLUGIN_CLASS)
+                    val handlerField = pluginClass.getDeclaredField("audioHandlerInterface")
                     handlerField.isAccessible = true
-                    val handler = handlerField.get(null) as? AudioService.ServiceListener ?: return false
+                    val handler = handlerField.get(null) ?: return false
+                    val serviceListenerClass = Class.forName(SERVICE_LISTENER_CLASS)
+                    if (!serviceListenerClass.isInstance(handler)) {
+                        return false
+                    }
 
-                    AudioService.init(handler)
+                    audioServiceClass
+                        .getDeclaredMethod("init", serviceListenerClass)
+                        .invoke(null, handler)
                     Log.w(TAG, "Reattached detached AudioService listener (audio_service#1176)")
                     pendingListenerResync = true
                 }
@@ -182,7 +191,7 @@ class MainActivity : AudioServiceActivity() {
                     return false
                 }
 
-                val instanceField = AudioService::class.java.getDeclaredField("instance")
+                val instanceField = audioServiceClass.getDeclaredField("instance")
                 instanceField.isAccessible = true
                 if (instanceField.get(null) == null) {
                     return false
