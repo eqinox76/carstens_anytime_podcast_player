@@ -570,9 +570,9 @@ class _AnytimeHomePageState extends State<AnytimeHomePage> with WidgetsBindingOb
             Expanded(
               child: StreamBuilder<int>(
                 stream: pager.currentPage,
-                initialData: 0,
+                initialData: pager.page.value,
                 builder: (BuildContext context, AsyncSnapshot<int> snapshot) {
-                  final index = snapshot.data ?? 0;
+                  final index = snapshot.data ?? pager.page.value;
 
                   if (index == 2) {
                     return Column(
@@ -621,9 +621,9 @@ class _AnytimeHomePageState extends State<AnytimeHomePage> with WidgetsBindingOb
         ),
         bottomNavigationBar: StreamBuilder<int>(
             stream: pager.currentPage,
-            initialData: 0,
+            initialData: pager.page.value,
             builder: (BuildContext context, AsyncSnapshot<int> snapshot) {
-              int index = snapshot.data ?? 0;
+              int index = snapshot.data ?? pager.page.value;
 
               return BottomNavigationBar(
                 type: BottomNavigationBarType.fixed,

@@ -160,9 +160,9 @@ Widget _buildTabHarness({
       home: Scaffold(
         body: StreamBuilder<int>(
           stream: pagerBloc.currentPage,
-          initialData: 0,
+          initialData: pagerBloc.page.value,
           builder: (context, snapshot) {
-            final index = snapshot.data ?? 0;
+            final index = snapshot.data ?? pagerBloc.page.value;
 
             if (index == 2) {
               return const Column(
@@ -183,9 +183,9 @@ Widget _buildTabHarness({
         ),
         bottomNavigationBar: StreamBuilder<int>(
           stream: pagerBloc.currentPage,
-          initialData: 0,
+          initialData: pagerBloc.page.value,
           builder: (context, snapshot) {
-            final index = snapshot.data ?? 0;
+            final index = snapshot.data ?? pagerBloc.page.value;
 
             return BottomNavigationBar(
               currentIndex: index == 2 ? 1 : 0,
@@ -356,6 +356,8 @@ void main() {
         audioPlayerService: audioPlayerService,
       );
       final pagerBloc = PagerBloc();
+      expect(pagerBloc.page.value, 2);
+      pagerBloc.changePage(0);
 
       addTearDown(() async {
         pagerBloc.dispose();
